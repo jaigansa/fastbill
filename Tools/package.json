@@ -1,0 +1,20 @@
+{
+  "name": "fastbill",
+  "version": "1.0.0",
+  "type": "module",
+  "bin": {
+    "fastbill": "./dist/FastBillApp.js"
+  },
+  "scripts": {
+    "build": "bun build FastBillApp.ts --outdir dist --target bun",
+    "serve": "bun run FastBillApp.ts serve",
+    "pos": "bun run FastBillApp.ts pos",
+    "doctor": "bun run FastBillApp.ts doctor",
+    "init-db": "bun run FastBillApp.ts init-db",
+    "scale": "bun run FastBillApp.ts scale"
+  },
+  "dependencies": {
+    "serialport": "^12.0.0",
+    "commander": "^12.0.0"
+  }
+}

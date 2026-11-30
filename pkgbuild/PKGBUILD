@@ -1,0 +1,76 @@
+# Maintainer: Jaiganesh <jaigansa@example.com>
+pkgname=fastbill
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Local-first POS, inventory & customer management for Arch Linux with weight scale support"
+arch=('x86_64')
+url="https://github.com/jaigansa/fastbill"
+license=('MIT')
+depends=('bun' 'sqlite')
+makedepends=('bun')
+source=("fastbill-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "$srcdir/fastbill-$pkgver/Tools"
+  bun install
+  bun run build
+}
+
+package() {
+  cd "$srcdir/fastbill-$pkgver/Tools"
+
+  # Install binary
+  install -Dm755 dist/FastBillApp.js "$pkgdir/usr/bin/fastbill"
+
+  # Install systemd user service
+  install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/user/fastbill.service" << 'EOF'
+[Unit]
+Description=FastBill POS API and scale listener
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/bun /usr/bin/fastbill serve
+Restart=on-failure
+RestartSec=5
+Environment=FASTBILL_CONFIG=/etc/fastbill/config.toml
+
+[Install]
+WantedBy=default.target
+EOF
+
+  # Install config
+  install -Dm644 /dev/stdin "$pkgdir/etc/fastbill/config.toml" << 'EOF'
+gst_enabled = false
+shop_name = "Hardware & Fasteners"
+currency = "INR"
+tax_rate_percent = 18
+tax_inclusive = true
+tax_name = "GST"
+scale_port = null
+scale_baud = 9600
+scale_unit_multiplier = 1
+printer_path = null
+receipt_header = ""
+receipt_footer = "Thank you for visiting!"
+default_low_stock = 10
+credit_allowed = false
+default_credit_limit = 0
+EOF
+
+  # Install desktop entry
+  install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/fastbill.desktop" << 'EOF'
+[Desktop Entry]
+Name=FastBill POS
+GenericName=Point of Sale Billing
+Comment=Hardware shop billing with weight scale support
+Exec=fastbill pos
+Icon=accessories-calculator
+Type=Application
+Categories=Office;Finance;Sales;
+Terminal=false
+EOF
+
+  # Create data directory
+  install -d "$pkgdir/var/lib/fastbill"
+}
