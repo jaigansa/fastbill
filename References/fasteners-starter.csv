@@ -1,31 +1,31 @@
-sku,name,category,unit,purchase_price,sale_price,low_stock_threshold,hsn_code,bin_location,icon,initial_stock
-BOLT-M4-16,M4 x 16mm Bolt,Fasteners,piece,1.50,2.50,25,7318,,nut,100
-BOLT-M5-20,M5 x 20mm Bolt,Fasteners,piece,2.00,3.00,25,7318,,nut,100
-BOLT-M6-25,M6 x 25mm Bolt,Fasteners,piece,3.00,5.00,25,7318,,nut,100
-BOLT-M6-40,M6 x 40mm Bolt,Fasteners,piece,4.00,6.00,25,7318,,nut,100
-BOLT-M8-25,M8 x 25mm Bolt,Fasteners,piece,5.00,8.00,20,7318,,nut,100
-BOLT-M8-40,M8 x 40mm Bolt,Fasteners,piece,6.00,10.00,20,7318,,nut,100
-BOLT-M8-50,M8 x 50mm Bolt,Fasteners,piece,7.00,12.00,20,7318,,nut,100
-BOLT-M10-30,M10 x 30mm Bolt,Fasteners,piece,9.00,14.00,15,7318,,nut,100
-BOLT-M10-50,M10 x 50mm Bolt,Fasteners,piece,11.00,16.00,15,7318,,nut,100
-BOLT-M12-50,M12 x 50mm Bolt,Fasteners,piece,15.00,22.00,10,7318,,nut,50
-NUT-M4,M4 Hex Nut,Fasteners,piece,0.60,1.00,50,7318,,nut,200
-NUT-M5,M5 Hex Nut,Fasteners,piece,0.80,1.50,50,7318,,nut,200
-NUT-M6,M6 Hex Nut,Fasteners,piece,1.00,2.00,50,7318,,nut,200
-NUT-M8,M8 Hex Nut,Fasteners,piece,2.00,3.00,50,7318,,nut,200
-NUT-M10,M10 Hex Nut,Fasteners,piece,3.50,5.00,30,7318,,nut,150
-NUT-M12,M12 Hex Nut,Fasteners,piece,5.00,8.00,20,7318,,nut,100
-NUT-M6-NYL,M6 Nylock Nut,Fasteners,piece,2.00,3.50,25,7318,,nut,100
-NUT-M8-NYL,M8 Nylock Nut,Fasteners,piece,3.50,5.00,25,7318,,nut,100
-WSH-M4,M4 Plain Washer,Fasteners,piece,0.30,0.50,50,7318,,nut,200
-WSH-M5,M5 Plain Washer,Fasteners,piece,0.40,1.00,50,7318,,nut,200
-WSH-M6,M6 Plain Washer,Fasteners,piece,0.50,1.00,50,7318,,nut,200
-WSH-M8,M8 Plain Washer,Fasteners,piece,0.80,1.50,50,7318,,nut,200
-WSH-M10,M10 Plain Washer,Fasteners,piece,1.20,2.00,30,7318,,nut,150
-WSH-M12,M12 Plain Washer,Fasteners,piece,2.00,3.00,25,7318,,nut,100
-SWSH-M6,M6 Spring Washer,Fasteners,piece,0.80,1.50,50,7318,,nut,200
-SWSH-M8,M8 Spring Washer,Fasteners,piece,1.20,2.00,50,7318,,nut,200
-SWSH-M10,M10 Spring Washer,Fasteners,piece,2.00,3.50,30,7318,,nut,150
-BOLT-LOOSE-KG,MS Hex Bolt (Loose),Fasteners,kg,130.00,180.00,2,7318,,nut,10
-NUT-LOOSE-KG,MS Hex Nut (Loose),Fasteners,kg,140.00,190.00,2,7318,,nut,10
-WSH-LOOSE-KG,MS Plain Washer (Loose),Fasteners,kg,120.00,170.00,2,7318,,nut,10
+sku,barcode,name,category,unit,purchase_price,sale_price,low_stock_threshold,hsn_code,bin_location,icon,initial_stock
+BOLT-M4-16,2000000000022,M4 x 16mm Bolt,Fasteners,piece,1.50,2.50,25,7318,,nut,100
+BOLT-M5-20,2000000000039,M5 x 20mm Bolt,Fasteners,piece,2.00,3.00,25,7318,,nut,100
+BOLT-M6-25,2000000000046,M6 x 25mm Bolt,Fasteners,piece,3.00,5.00,25,7318,,nut,100
+BOLT-M6-40,2000000000053,M6 x 40mm Bolt,Fasteners,piece,4.00,6.00,25,7318,,nut,100
+BOLT-M8-25,2000000000060,M8 x 25mm Bolt,Fasteners,piece,5.00,8.00,20,7318,,nut,100
+BOLT-M8-40,2000000000077,M8 x 40mm Bolt,Fasteners,piece,6.00,10.00,20,7318,,nut,100
+BOLT-M8-50,2000000000084,M8 x 50mm Bolt,Fasteners,piece,7.00,12.00,20,7318,,nut,100
+BOLT-M10-30,2000000000091,M10 x 30mm Bolt,Fasteners,piece,9.00,14.00,15,7318,,nut,100
+BOLT-M10-50,2000000000107,M10 x 50mm Bolt,Fasteners,piece,11.00,16.00,15,7318,,nut,100
+BOLT-M12-50,2000000000114,M12 x 50mm Bolt,Fasteners,piece,15.00,22.00,10,7318,,nut,50
+NUT-M4,2000000000121,M4 Hex Nut,Fasteners,piece,0.60,1.00,50,7318,,nut,200
+NUT-M5,2000000000138,M5 Hex Nut,Fasteners,piece,0.80,1.50,50,7318,,nut,200
+NUT-M6,2000000000145,M6 Hex Nut,Fasteners,piece,1.00,2.00,50,7318,,nut,200
+NUT-M8,2000000000152,M8 Hex Nut,Fasteners,piece,2.00,3.00,50,7318,,nut,200
+NUT-M10,2000000000169,M10 Hex Nut,Fasteners,piece,3.50,5.00,30,7318,,nut,150
+NUT-M12,2000000000176,M12 Hex Nut,Fasteners,piece,5.00,8.00,20,7318,,nut,100
+NUT-M6-NYL,2000000000183,M6 Nylock Nut,Fasteners,piece,2.00,3.50,25,7318,,nut,100
+NUT-M8-NYL,2000000000190,M8 Nylock Nut,Fasteners,piece,3.50,5.00,25,7318,,nut,100
+WSH-M4,2000000000206,M4 Plain Washer,Fasteners,piece,0.30,0.50,50,7318,,nut,200
+WSH-M5,2000000000213,M5 Plain Washer,Fasteners,piece,0.40,1.00,50,7318,,nut,200
+WSH-M6,2000000000220,M6 Plain Washer,Fasteners,piece,0.50,1.00,50,7318,,nut,200
+WSH-M8,2000000000237,M8 Plain Washer,Fasteners,piece,0.80,1.50,50,7318,,nut,200
+WSH-M10,2000000000244,M10 Plain Washer,Fasteners,piece,1.20,2.00,30,7318,,nut,150
+WSH-M12,2000000000251,M12 Plain Washer,Fasteners,piece,2.00,3.00,25,7318,,nut,100
+SWSH-M6,2000000000268,M6 Spring Washer,Fasteners,piece,0.80,1.50,50,7318,,nut,200
+SWSH-M8,2000000000275,M8 Spring Washer,Fasteners,piece,1.20,2.00,50,7318,,nut,200
+SWSH-M10,2000000000282,M10 Spring Washer,Fasteners,piece,2.00,3.50,30,7318,,nut,150
+BOLT-LOOSE-KG,2000000000299,MS Hex Bolt (Loose),Fasteners,kg,130.00,180.00,2,7318,,nut,10
+NUT-LOOSE-KG,2000000000305,MS Hex Nut (Loose),Fasteners,kg,140.00,190.00,2,7318,,nut,10
+WSH-LOOSE-KG,2000000000312,MS Plain Washer (Loose),Fasteners,kg,120.00,170.00,2,7318,,nut,10
