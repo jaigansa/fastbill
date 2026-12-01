@@ -1017,12 +1017,17 @@ const POS_HTML = htmlPage(`
 <main class="pos-wrap">
   <div class="left-col">
     <div class="customer-bar">
-      <label for="customerSelect">Customer</label>
-      <select id="customerSelect"><option value="">Walk-in Customer</option></select>
+      <label for="customerSearch">Customer</label>
+      <div class="customer-select-group">
+        <div class="customer-combo" id="customerCombo">
+          <input id="customerSearch" type="text" placeholder="Walk-in Customer (type name or phone…)" autocomplete="off" aria-label="Search or select customer" aria-expanded="false" aria-controls="customerDropdown">
+          <button type="button" class="combo-clear" id="customerClearBtn" aria-label="Reset to Walk-in Customer" style="display:none">${ICON_CLOSE}</button>
+          <div id="customerDropdown" class="combo-dropdown" role="listbox" style="display:none"></div>
+        </div>
+        <button type="button" class="btn secondary" id="addCustomerBtn" title="Add New Customer" aria-label="Add New Customer">+</button>
+      </div>
       <div class="toolbar-btns">
-        <button type="button" class="btn secondary" id="addCustomerBtn">+ Customer</button>
         <button type="button" class="btn secondary" id="toggleCustomers">${ICON_USERS} Customers</button>
-        <button type="button" class="btn secondary" id="addProductBtn">+ Product</button>
         <button type="button" class="btn secondary" id="toggleStockBtn">${ICON_PACKAGE} Stock</button>
         <button type="button" class="btn secondary" id="toggleReceiptsBtn">${ICON_PRINTER} Receipts</button>
       </div>
@@ -1116,6 +1121,7 @@ const POS_HTML = htmlPage(`
       <div class="panel-search">
         <input id="sSearch" placeholder="Search products by name, SKU, or category…" aria-label="Search stock">
         <button type="button" class="btn secondary" id="sRefresh">Refresh</button>
+        <button type="button" class="btn primary" id="addProductBtn">+ Product</button>
       </div>
       <div id="stock-list" class="list-panel"></div>
       <div id="sMsg" class="panel-msg" role="status"></div>
@@ -1148,6 +1154,32 @@ const POS_HTML = htmlPage(`
   </div>
 
   <div class="right-col">
+    <div class="bill-summary-top">
+      <div class="bs-cell">
+        <span class="bs-label">Total</span>
+        <span class="bs-val tnum" id="top-grand-total">₹0.00</span>
+      </div>
+      <div class="bs-cell">
+        <span class="bs-label">Paid</span>
+        <span class="bs-val tnum" id="top-paid-amt">₹0.00</span>
+      </div>
+      <div class="bs-cell">
+        <span class="bs-label">Due</span>
+        <span class="bs-val tnum" id="top-due-amt">₹0.00</span>
+      </div>
+    </div>
+    <div class="actions">
+      <button type="button" class="btn primary" id="cashBtn">Cash</button>
+      <button type="button" class="btn primary-outline" id="cardBtn">Card</button>
+      <button type="button" class="btn primary-outline" id="upiBtn">UPI</button>
+      <button type="button" class="btn secondary" id="creditBtn">Credit</button>
+    </div>
+    <div class="actions-extra">
+      <button type="button" class="btn secondary" id="discountBtn">${ICON_TAG} Discount</button>
+      <button type="button" class="btn secondary" id="splitBtn">+ Payment Split</button>
+      <button type="button" class="btn secondary" id="clearBtn">Clear</button>
+    </div>
+
     <div class="cart-card">
       <div class="cart-header">
         <h3>Current Bill</h3>
@@ -1168,18 +1200,6 @@ const POS_HTML = htmlPage(`
           <div class="pd-row"><span>Due</span><span class="tnum" id="due-amt">₹0.00</span></div>
         </div>
       </div>
-    </div>
-
-    <div class="actions">
-      <button type="button" class="btn primary" id="cashBtn">Cash</button>
-      <button type="button" class="btn primary-outline" id="cardBtn">Card</button>
-      <button type="button" class="btn primary-outline" id="upiBtn">UPI</button>
-      <button type="button" class="btn secondary" id="creditBtn">Credit</button>
-    </div>
-    <div class="actions-extra">
-      <button type="button" class="btn secondary" id="discountBtn">${ICON_TAG} Discount</button>
-      <button type="button" class="btn secondary" id="splitBtn">+ Payment Split</button>
-      <button type="button" class="btn secondary" id="clearBtn">Clear</button>
     </div>
 
     <div id="receipt-wrap" class="receipt-wrap" style="display:none">
@@ -1361,19 +1381,71 @@ const POS_HTML = htmlPage(`
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
-.customer-bar select {
-  flex: 1;
-  min-width: 180px;
-  padding: 8px 10px;
+.customer-select-group { flex: 1; min-width: 220px; display: flex; align-items: center; gap: 6px; }
+.customer-combo { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; }
+#customerSearch {
+  width: 100%;
+  padding: 8px 34px 8px 10px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   font-size: 0.9rem;
   background: var(--color-card);
   color: var(--color-fg);
-  cursor: pointer;
   min-height: 44px;
 }
-.customer-bar select:focus-visible { outline: 2px solid var(--color-accent); border-color: var(--color-accent); }
+#customerSearch:focus-visible { outline: 2px solid var(--color-accent); border-color: var(--color-accent); }
+.combo-clear {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 26px;
+  height: 26px;
+  border: none;
+  background: transparent;
+  color: var(--color-muted-fg);
+  border-radius: 4px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.combo-clear:hover { background: var(--color-muted); color: var(--color-fg); }
+.combo-clear svg { width: 14px; height: 14px; }
+.combo-dropdown {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 40;
+  max-height: 280px;
+  overflow-y: auto;
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.12);
+  padding: 4px;
+}
+.combo-opt {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: none;
+  background: transparent;
+  border-radius: 4px;
+  text-align: left;
+  cursor: pointer;
+  font-size: 0.85rem;
+  color: var(--color-fg);
+}
+.combo-opt:hover, .combo-opt:focus-visible { background: var(--color-muted); outline: none; }
+.combo-opt.selected { background: var(--color-accent-soft); color: var(--color-success-fg); font-weight: 600; }
+.combo-opt-sub { font-size: 0.75rem; color: var(--color-muted-fg); }
+#addCustomerBtn { min-width: 44px; padding: 0 12px; font-size: 1.15rem; }
 .toolbar-btns { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 
 .search-wrap {
@@ -1624,6 +1696,18 @@ const POS_HTML = htmlPage(`
 .pd-row { display: flex; justify-content: space-between; font-size: 0.8rem; color: var(--color-muted-fg); font-weight: 600; }
 
 .actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.bill-summary-top {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+}
+.bs-cell { display: flex; flex-direction: column; gap: 2px; }
+.bs-label { font-size: 0.7rem; font-weight: 700; color: var(--color-muted-fg); text-transform: uppercase; letter-spacing: 0.04em; }
+.bs-val { font-size: 1.05rem; font-weight: 700; color: var(--color-fg); }
 .actions-extra { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .actions .btn, .actions-extra .btn { padding: 8px 6px; font-size: 0.85rem; }
 
@@ -1848,7 +1932,10 @@ const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g,
 
 const searchEl = $('search');
 const itemsEl = $('items');
-const customerSelect = $('customerSelect');
+const customerSearchEl = $('customerSearch');
+const customerClearBtn = $('customerClearBtn');
+const customerDropdownEl = $('customerDropdown');
+const customerComboEl = $('customerCombo');
 const weighBtn = $('weighBtn');
 const receiptWrapEl = $('receipt-wrap');
 const receiptEl = $('receipt');
@@ -2025,18 +2112,71 @@ async function api(path, { method = 'GET', body } = {}) {
   return r.json();
 }
 
+window.__customers = [];
+
+function getSelectedCustomer() {
+  if (!selectedCustomerId) return null;
+  return (window.__customers || []).find(c => Number(c.id) === Number(selectedCustomerId)) || null;
+}
+
+function selectCustomer(c) {
+  selectedCustomerId = c ? Number(c.id) : null;
+  if (customerSearchEl) {
+    customerSearchEl.value = c ? (c.name + (c.phone ? ' (' + c.phone + ')' : '')) : '';
+    customerSearchEl.setAttribute('aria-expanded', 'false');
+  }
+  if (customerClearBtn) customerClearBtn.style.display = c ? 'inline-flex' : 'none';
+  if (customerDropdownEl) customerDropdownEl.style.display = 'none';
+}
+
+function renderCustomerDropdown(queryText) {
+  if (!customerDropdownEl) return;
+  const q = (queryText || '').trim().toLowerCase();
+  const list = (window.__customers || []).filter(c =>
+    !q || (c.name || '').toLowerCase().includes(q) || (c.phone || '').includes(q)
+  );
+  let html = '<button type="button" class="combo-opt' + (!selectedCustomerId ? ' selected' : '') + '" data-cid=""><span>Walk-in Customer</span><span class="combo-opt-sub">Cash / General</span></button>';
+  list.slice(0, 30).forEach(c => {
+    const isSel = Number(selectedCustomerId) === Number(c.id);
+    const balColor = c.credit_balance > 0 ? '#D97706' : '#059669';
+    html += '<button type="button" class="combo-opt' + (isSel ? ' selected' : '') + '" data-cid="' + c.id + '">' +
+      '<div style="min-width:0;overflow:hidden"><div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(c.name) + '</div>' +
+      '<div class="combo-opt-sub">' + esc(c.phone || 'No phone') + '</div></div>' +
+      '<span class="tnum" style="font-size:0.78rem;font-weight:700;color:' + balColor + ';flex:none">₹' + Number(c.credit_balance || 0).toFixed(2) + '</span>' +
+    '</button>';
+  });
+  if (list.length > 30) {
+    html += '<div style="padding:6px 10px;font-size:0.75rem;color:var(--color-muted-fg)">Showing 30 of ' + list.length + ' — type to narrow down</div>';
+  }
+  html += '<button type="button" class="combo-opt" data-cid="__new__" style="border-top:1px solid var(--color-border);margin-top:2px;color:var(--color-accent);font-weight:700"><span>+ Add New Customer…</span></button>';
+  customerDropdownEl.innerHTML = html;
+  customerDropdownEl.style.display = 'block';
+  if (customerSearchEl) customerSearchEl.setAttribute('aria-expanded', 'true');
+  customerDropdownEl.querySelectorAll('.combo-opt').forEach(btn => {
+    btn.onclick = () => {
+      const cid = btn.dataset.cid;
+      if (cid === '__new__') {
+        selectCustomer(getSelectedCustomer());
+        openAddCustomerModal();
+        return;
+      }
+      if (!cid) { selectCustomer(null); return; }
+      const found = (window.__customers || []).find(c => Number(c.id) === Number(cid));
+      selectCustomer(found || null);
+    };
+  });
+}
+
 async function loadCustomers() {
   try {
     const customers = await api('/api/customers');
-    customerSelect.innerHTML = '<option value="">Walk-in Customer</option>';
-    customers.forEach(c => {
-      const o = document.createElement('option');
-      o.value = c.id;
-      o.textContent = c.name + ' (₹' + c.credit_balance.toFixed(2) + ' balance)';
-      if (c.credit_balance > 0) o.style.color = '#D97706';
-      customerSelect.appendChild(o);
-    });
-    if (selectedCustomerId) customerSelect.value = String(selectedCustomerId);
+    window.__customers = Array.isArray(customers) ? customers : [];
+    const current = getSelectedCustomer();
+    if (selectedCustomerId && !current) selectedCustomerId = null;
+    if (customerSearchEl && document.activeElement !== customerSearchEl) {
+      customerSearchEl.value = current ? (current.name + (current.phone ? ' (' + current.phone + ')' : '')) : '';
+    }
+    if (customerClearBtn) customerClearBtn.style.display = current ? 'inline-flex' : 'none';
   } catch (e) { console.error('load customers failed', e); }
 }
 
@@ -2129,13 +2269,13 @@ function openShopSettingsModal(verifiedPin) {
   });
 }
 
-function requestOwnerBrandAccess() {
+function requestOwnerPin(onVerified) {
   if (!pinConfigured) {
     openModal({
       title: 'Set Owner PIN',
       submitLabel: 'Set PIN & Continue',
       bodyHtml:
-        '<p style="margin:0;font-size:0.85rem;color:var(--color-muted-fg)">Create an Owner PIN to protect Brand & Print Header settings.</p>' +
+        '<p style="margin:0;font-size:0.85rem;color:var(--color-muted-fg)">Create an Owner PIN to protect Brand, Print Header, and Receipt Deletion.</p>' +
         '<div class="fld"><label for="setupPin1">New Owner PIN (4–12 chars) <span class="req">*</span></label><input id="setupPin1" type="password" inputmode="numeric" required></div>' +
         '<div class="fld"><label for="setupPin2">Confirm PIN <span class="req">*</span></label><input id="setupPin2" type="password" inputmode="numeric" required></div>',
       onSubmit: async () => {
@@ -2148,7 +2288,7 @@ function requestOwnerBrandAccess() {
           pinConfigured = true;
           closeModal();
           showToast('Owner PIN set', 'success');
-          openShopSettingsModal(p1);
+          onVerified(p1);
         } catch (e) {
           showModalError('Failed to set PIN: ' + e.message);
         }
@@ -2168,13 +2308,17 @@ function requestOwnerBrandAccess() {
       try {
         await api('/api/owner-pin/verify', { method: 'POST', body: { pin } });
         closeModal();
-        openShopSettingsModal(pin);
+        onVerified(pin);
       } catch (e) {
         showModalError('Invalid Owner PIN');
         $('verifyPinInput').select();
       }
     }
   });
+}
+
+function requestOwnerBrandAccess() {
+  requestOwnerPin((pin) => openShopSettingsModal(pin));
 }
 
 on('shopName', 'ondblclick', requestOwnerBrandAccess);
@@ -2318,6 +2462,15 @@ function render() {
   paidAmtEl.textContent = '₹' + paid.toFixed(2);
   dueAmtEl.textContent = '₹' + due.toFixed(2);
   dueAmtEl.style.color = due > 0 ? '#D97706' : '#059669';
+  const topGrand = $('top-grand-total');
+  const topPaid = $('top-paid-amt');
+  const topDue = $('top-due-amt');
+  if (topGrand) topGrand.textContent = '₹' + total.toFixed(2);
+  if (topPaid) topPaid.textContent = '₹' + paid.toFixed(2);
+  if (topDue) {
+    topDue.textContent = '₹' + due.toFixed(2);
+    topDue.style.color = due > 0 ? '#D97706' : '#059669';
+  }
 }
 
 window.stepQty = function(i, delta) {
@@ -2348,8 +2501,33 @@ window.setQty = function(i, rawVal) {
 
 window.removeItem = function(i) { cart.splice(i, 1); render(); };
 
-on('customerSelect', 'onchange', (e) => {
-  selectedCustomerId = e.target.value ? parseInt(e.target.value, 10) : null;
+if (customerSearchEl) {
+  customerSearchEl.onfocus = () => {
+    customerSearchEl.select();
+    renderCustomerDropdown('');
+  };
+  customerSearchEl.oninput = () => renderCustomerDropdown(customerSearchEl.value);
+  customerSearchEl.onkeydown = (e) => {
+    if (e.key === 'Escape') {
+      selectCustomer(getSelectedCustomer());
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const q = customerSearchEl.value.trim().toLowerCase();
+      if (!q) { selectCustomer(null); return; }
+      const match = (window.__customers || []).find(c =>
+        (c.name || '').toLowerCase().includes(q) || (c.phone || '').includes(q)
+      );
+      if (match) selectCustomer(match);
+    }
+  };
+}
+if (customerClearBtn) customerClearBtn.onclick = () => selectCustomer(null);
+document.addEventListener('click', (e) => {
+  if (customerDropdownEl && customerDropdownEl.style.display === 'block' && customerComboEl && !customerComboEl.contains(e.target)) {
+    selectCustomer(getSelectedCustomer());
+  }
 });
 
 // ---------- Add Customer Modal ----------
@@ -2790,8 +2968,7 @@ async function checkout(extraPayload) {
     const changeAmt = Number(sale.change_due || 0);
     cart = [];
     scaleWeight = null;
-    selectedCustomerId = null;
-    customerSelect.value = '';
+    selectCustomer(null);
     payments = [];
     discountType = null;
     discountValue = 0;
@@ -2920,12 +3097,65 @@ async function openUpiQrModal() {
 }
 
 on('upiBtn', 'onclick', openUpiQrModal);
-on('creditBtn', 'onclick', async () => {
+function openCreditModal() {
   if (!cart.length) return showToast('Cart is empty.', 'warn');
   if (!selectedCustomerId) return showToast('Please select a customer first for credit sales.', 'warn');
-  payments = [{ type: 'credit', amount: cartGrandTotal() }];
-  checkout();
-});
+  const total = Number(cartGrandTotal().toFixed(2));
+  const alreadyPaid = Number(payments.reduce((s, p) => s + Number(p.amount || 0), 0).toFixed(2));
+  const remaining = Math.max(0, Number((total - alreadyPaid).toFixed(2)));
+  let upfrontMethod = 'cash';
+
+  openModal({
+    title: 'Credit / Partial Payment',
+    submitLabel: 'Complete Credit Sale',
+    bodyHtml:
+      '<div class="tot-row" style="padding:10px 12px;background:var(--color-bg);border-radius:6px;border:1px solid var(--color-border)">' +
+        '<span>Remaining Bill</span><strong class="tnum" style="font-size:1.15rem">₹' + remaining.toFixed(2) + '</strong>' +
+      '</div>' +
+      '<div class="fld"><label>Upfront Payment Method</label>' +
+        '<div class="pill-group" id="credit-upfront-pills">' +
+          '<button type="button" class="pill-btn active" data-type="cash">Cash</button>' +
+          '<button type="button" class="pill-btn" data-type="card">Card</button>' +
+          '<button type="button" class="pill-btn" data-type="upi">UPI</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="fld"><label for="creditUpfrontAmt">Paid Now (₹) — leave 0 for full credit</label><input id="creditUpfrontAmt" type="number" step="0.01" min="0" max="' + remaining.toFixed(2) + '" value="0"></div>' +
+      '<div class="tot-row" style="padding:10px 12px;border-radius:6px;border:1px solid #FDE68A;background:var(--color-warning-bg);color:var(--color-warning-fg)">' +
+        '<span>Added to Customer Credit</span><strong class="tnum" id="creditRemAmt" style="font-size:1.1rem">₹' + remaining.toFixed(2) + '</strong>' +
+      '</div>',
+    onRender: () => {
+      const inp = $('creditUpfrontAmt');
+      const remEl = $('creditRemAmt');
+      function updateCreditRem() {
+        const up = Math.max(0, parseFloat(inp.value) || 0);
+        const cred = Math.max(0, remaining - up);
+        remEl.textContent = '₹' + cred.toFixed(2);
+      }
+      inp.oninput = updateCreditRem;
+      inp.select();
+      document.querySelectorAll('#credit-upfront-pills .pill-btn').forEach(b => {
+        b.onclick = () => {
+          upfrontMethod = b.dataset.type;
+          document.querySelectorAll('#credit-upfront-pills .pill-btn').forEach(x => x.classList.remove('active'));
+          b.classList.add('active');
+        };
+      });
+    },
+    onSubmit: async () => {
+      const up = parseFloat($('creditUpfrontAmt').value) || 0;
+      if (up < 0 || up > remaining + 0.005) {
+        return showModalError('Paid Now must be between ₹0.00 and ₹' + remaining.toFixed(2) + '.');
+      }
+      const cred = Number(Math.max(0, remaining - up).toFixed(2));
+      if (up > 0) payments.push({ type: upfrontMethod, amount: Number(up.toFixed(2)) });
+      if (cred > 0) payments.push({ type: 'credit', amount: cred });
+      closeModal();
+      await checkout();
+    }
+  });
+}
+
+on('creditBtn', 'onclick', openCreditModal);
 
 on('discountBtn', 'onclick', applyDiscount);
 on('splitBtn', 'onclick', addPaymentSplit);
@@ -3026,6 +3256,31 @@ async function loadReceiptsPanel() {
   }
 }
 
+window.deleteReceipt = (saleId, invoiceNo) => {
+  requestOwnerPin((pin) => {
+    openModal({
+      title: 'Delete Receipt ' + (invoiceNo || ''),
+      submitLabel: 'Delete Receipt',
+      submitClass: 'danger',
+      bodyHtml: '<p style="margin:0;font-size:0.9rem">Delete invoice <strong>' + esc(invoiceNo || ('#' + saleId)) + '</strong>? This will restore item stock and reverse any customer credit from this bill.</p>',
+      onSubmit: async () => {
+        try {
+          await api('/api/sales/' + saleId, { method: 'DELETE', body: { pin } });
+          closeModal();
+          loadReceiptsPanel();
+          window.__products = await api('/api/products');
+          renderProducts(window.__products);
+          await loadCustomers();
+          if (customerPanel.style.display === 'block') loadCustomerPanel();
+          showToast('Receipt deleted & stock restored', 'info');
+        } catch (e) {
+          showModalError('Delete failed: ' + e.message);
+        }
+      }
+    });
+  });
+};
+
 window.viewReceipt = async (saleId) => {
   try {
     const data = await api('/api/sales/' + saleId);
@@ -3033,12 +3288,17 @@ window.viewReceipt = async (saleId) => {
     openModal({
       title: 'Invoice ' + (s.invoice_no || ''),
       submitLabel: 'Print Receipt',
+      extraFooterHtml: '<button type="button" class="btn danger sm" id="deleteReceiptModalBtn" style="margin-right:auto">' + ICON_TRASH + ' Delete</button>',
       bodyHtml:
         '<div style="font-size:0.8rem;color:var(--color-muted-fg);display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">' +
           '<span>Customer: <strong>' + esc(s.customer_name || 'Walk-in') + '</strong></span>' +
           '<span class="tnum">' + esc((s.created_at || '').slice(0, 16)) + '</span>' +
         '</div>' +
         '<pre id="modal-receipt" class="receipt-panel" style="margin:0;border:1px solid var(--color-border);border-radius:var(--radius-sm)">' + esc(data.receipt || '') + '</pre>',
+      onRender: () => {
+        const delBtn = $('deleteReceiptModalBtn');
+        if (delBtn) delBtn.onclick = () => window.deleteReceipt(s.id, s.invoice_no);
+      },
       onCancel: () => document.body.classList.remove('printing-modal'),
       onSubmit: async () => {
         document.body.classList.add('printing-modal');
@@ -3119,7 +3379,7 @@ async function loadCustomerPanel() {
       return '<div class="list-row">' +
         '<div style="min-width:0;flex:1"><div style="font-weight:600">' + esc(c.name) + '</div><div style="font-size:0.78rem;color:var(--color-muted-fg)">' + esc(c.phone || 'No phone') + ' · GST: ' + esc(c.tax_id || '-') + '</div></div>' +
         '<div style="text-align:right"><div class="tnum" style="font-weight:700;color:' + (c.credit_balance > 0 ? '#D97706' : '#059669') + '">₹' + c.credit_balance.toFixed(2) + '</div><div class="tnum" style="font-size:0.75rem;color:var(--color-muted-fg)">Limit: ₹' + c.credit_limit.toFixed(2) + (overLimit ? ' (OVER)' : '') + '</div></div>' +
-        '<button type="button" data-id="' + c.id + '" data-name="' + esc(c.name) + '" data-balance="' + c.credit_balance + '" onclick="payCustomer(this.dataset.id, this.dataset.name, this.dataset.balance)" class="btn secondary sm">Pay</button>' +
+        '<button type="button" class="btn secondary action-menu-btn" title="Customer actions" aria-label="Customer actions for ' + esc(c.name) + '" data-id="' + c.id + '" data-name="' + esc(c.name) + '" data-balance="' + c.credit_balance + '" onclick="openCustomerActionsModal(this.dataset.id, this.dataset.name, this.dataset.balance)">' + ICON_MORE + '</button>' +
         '</div>';
     }).join('');
   } catch (e) {
@@ -3127,6 +3387,96 @@ async function loadCustomerPanel() {
     cMsg.style.color = '#DC2626';
   }
 }
+
+window.openCustomerActionsModal = (customerId, name, balance) => {
+  openModal({
+    title: name || 'Customer Actions',
+    submitLabel: 'Close',
+    submitClass: 'secondary',
+    bodyHtml:
+      '<div style="font-size:0.85rem;color:var(--color-muted-fg)">Balance: <strong class="tnum" style="color:' + (Number(balance) > 0 ? '#D97706' : '#059669') + '">₹' + Number(balance || 0).toFixed(2) + '</strong></div>' +
+      '<div style="display:flex;flex-direction:column;gap:8px">' +
+        '<button type="button" class="btn primary" id="caPayBtn">' + ICON_TAG + ' Record Payment</button>' +
+        '<button type="button" class="btn secondary" id="caEditBtn">' + ICON_EDIT + ' Edit Customer</button>' +
+        '<button type="button" class="btn danger" id="caDeleteBtn">' + ICON_TRASH + ' Delete Customer</button>' +
+      '</div>',
+    onRender: () => {
+      const cancelBtn = $('modal-cancel-btn');
+      if (cancelBtn) cancelBtn.style.display = 'none';
+      $('caPayBtn').onclick = () => { closeModal(); window.payCustomer(customerId, name, balance); };
+      $('caEditBtn').onclick = () => { closeModal(); window.openEditCustomerModal(customerId); };
+      $('caDeleteBtn').onclick = () => { closeModal(); window.deleteCustomer(customerId, name); };
+    },
+    onSubmit: async () => { closeModal(); }
+  });
+};
+
+window.openEditCustomerModal = async (customerId) => {
+  try {
+    const customers = await api('/api/customers');
+    const c = customers.find(x => Number(x.id) === Number(customerId));
+    if (!c) return showToast('Customer not found', 'error');
+    openModal({
+      title: 'Edit Customer',
+      submitLabel: 'Save Changes',
+      bodyHtml:
+        '<div class="fld"><label for="ecName">Name <span class="req">*</span></label><input id="ecName" value="' + esc(c.name || '') + '" required></div>' +
+        '<div class="fld"><label for="ecPhone">Phone</label><input id="ecPhone" type="tel" value="' + esc(c.phone || '') + '"></div>' +
+        '<div class="fld"><label for="ecAddress">Address</label><input id="ecAddress" value="' + esc(c.address || '') + '"></div>' +
+        '<div class="form-grid">' +
+          '<div class="fld"><label for="ecGst">GSTIN (optional)</label><input id="ecGst" value="' + esc(c.tax_id || '') + '"></div>' +
+          '<div class="fld"><label for="ecLimit">Credit Limit (₹)</label><input id="ecLimit" type="number" step="0.01" value="' + Number(c.credit_limit || 0) + '"></div>' +
+        '</div>',
+      onSubmit: async () => {
+        const name = $('ecName').value.trim();
+        if (!name) return showModalError('Customer name is required.');
+        try {
+          await api('/api/customers/' + customerId, {
+            method: 'PUT',
+            body: {
+              name,
+              phone: $('ecPhone').value.trim() || null,
+              address: $('ecAddress').value.trim() || null,
+              tax_id: $('ecGst').value.trim() || null,
+              credit_limit: parseFloat($('ecLimit').value) || 0
+            }
+          });
+          closeModal();
+          loadCustomerPanel();
+          await loadCustomers();
+          showToast('Customer updated: ' + name, 'success');
+        } catch (e) {
+          showModalError('Failed to update customer: ' + e.message);
+        }
+      }
+    });
+  } catch (e) {
+    showToast('Error loading customer: ' + e.message, 'error');
+  }
+};
+
+window.deleteCustomer = (customerId, name) => {
+  openModal({
+    title: 'Delete Customer',
+    submitLabel: 'Delete',
+    submitClass: 'danger',
+    bodyHtml: '<p style="margin:0;font-size:0.9rem">Delete <strong>' + esc(name || 'Customer') + '</strong>? Customers with existing receipts or credit balance cannot be deleted.</p>',
+    onSubmit: async () => {
+      try {
+        await api('/api/customers/' + customerId, { method: 'DELETE' });
+        if (String(selectedCustomerId) === String(customerId)) selectedCustomerId = null;
+        closeModal();
+        loadCustomerPanel();
+        loadCustomers();
+        showToast('Customer deleted', 'info');
+      } catch (e) {
+        let msg = e.message;
+        try { msg = JSON.parse(msg).error || msg; } catch {}
+        showModalError(msg);
+      }
+    }
+  });
+};
 
 window.payCustomer = (customerId, name, balance) => {
   openModal({
@@ -4038,6 +4388,82 @@ function startServer(cfg: FastBillConfig) {
           json(res, 500, { error: (e as Error).message });
         }
       });
+      return;
+    }
+
+    // ============ Delete Sale / Receipt (Owner PIN protected) ============
+    if (path.startsWith("/api/sales/") && method === "DELETE") {
+      const id = path.split("/")[3];
+      let body = "";
+      req.on("data", (c) => { body += c; });
+      req.on("end", () => {
+        try {
+          const { pin } = JSON.parse(body || "{}");
+          const pinRow = database.prepare("SELECT value FROM settings WHERE key = 'owner_pin_hash'").get() as any;
+          if (pinRow?.value) {
+            const hashed = createHash("sha256").update("fastbill-pin:" + String(pin || "")).digest("hex");
+            if (hashed !== pinRow.value) {
+              json(res, 403, { error: "Invalid Owner PIN" });
+              return;
+            }
+          }
+          const sale = database.prepare("SELECT * FROM sales WHERE id = ?").get(id) as any;
+          if (!sale) { json(res, 404, { error: "Invoice not found" }); return; }
+          const items = database.prepare("SELECT product_id, quantity FROM sale_items WHERE sale_id = ?").all(sale.id) as any[];
+          const pmts = database.prepare("SELECT type, amount FROM payments WHERE sale_id = ?").all(sale.id) as any[];
+          const tx = database.transaction(() => {
+            for (const it of items) {
+              if (it.product_id) {
+                database.prepare("UPDATE stock SET quantity = quantity + ?, updated_at = datetime('now') WHERE product_id = ?")
+                  .run(Number(it.quantity), it.product_id);
+                database.prepare("INSERT INTO stock_movements (product_id, change_qty, reason, reference_id) VALUES (?, ?, 'void', ?)")
+                  .run(it.product_id, Number(it.quantity), String(sale.id));
+              }
+            }
+            if (sale.customer_id) {
+              const creditPaid = pmts.filter((p: any) => p.type === "credit").reduce((s: number, p: any) => s + Number(p.amount || 0), 0);
+              if (creditPaid > 0) {
+                database.prepare("UPDATE customers SET credit_balance = credit_balance - ? WHERE id = ?")
+                  .run(creditPaid, sale.customer_id);
+              }
+              database.prepare("DELETE FROM customer_credit_ledger WHERE sale_id = ?").run(sale.id);
+            }
+            database.prepare("DELETE FROM payments WHERE sale_id = ?").run(sale.id);
+            database.prepare("DELETE FROM sales WHERE id = ?").run(sale.id);
+          });
+          tx();
+          json(res, 200, { success: true, message: "Receipt deleted" });
+        } catch (e) {
+          json(res, 500, { error: (e as Error).message });
+        }
+      });
+      return;
+    }
+
+    // ============ Delete Customer (only if no linked receipts) ============
+    if (path.startsWith("/api/customers/") && method === "DELETE") {
+      const id = path.split("/")[3];
+      try {
+        const customer = database.prepare("SELECT id, name, credit_balance FROM customers WHERE id = ?").get(id) as any;
+        if (!customer) { json(res, 404, { error: "Customer not found" }); return; }
+        const salesRow = database.prepare("SELECT COUNT(*) as cnt FROM sales WHERE customer_id = ?").get(id) as any;
+        if (salesRow.cnt > 0) {
+          json(res, 400, { error: "Cannot delete customer with existing receipts (" + salesRow.cnt + ")." });
+          return;
+        }
+        if (Math.abs(Number(customer.credit_balance || 0)) > 0.005) {
+          json(res, 400, { error: "Clear customer credit balance before deleting." });
+          return;
+        }
+        const tx = database.transaction(() => {
+          database.prepare("DELETE FROM customer_credit_ledger WHERE customer_id = ?").run(id);
+          database.prepare("DELETE FROM customers WHERE id = ?").run(id);
+        });
+        tx();
+        json(res, 200, { success: true, message: "Customer deleted" });
+      } catch (e) {
+        json(res, 500, { error: (e as Error).message });
+      }
       return;
     }
 
