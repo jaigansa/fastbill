@@ -8830,6 +8830,53 @@ async function loadReceiptsPanel() {
   }
 }
 
+window.deletePurchaseReceipt = (purchaseId, purchaseNo) => {
+  requestOwnerPin((pin) => {
+    let forceDelete = false;
+    openModal({
+      title: 'Delete Purchase ' + (purchaseNo || ''),
+      submitLabel: 'Delete Purchase',
+      submitClass: 'danger',
+      bodyHtml:
+        '<p style="margin:0;font-size:0.9rem">Delete purchase receipt <strong>' + esc(purchaseNo || ('#' + purchaseId)) + '</strong>? This will subtract the restocked quantities back from inventory.</p>' +
+        '<div id="purchase-del-warn" style="display:none;margin-top:10px;padding:8px 10px;border-radius:var(--radius-sm);background:#FEF3C7;border:1px solid #F59E0B;color:#92400E;font-size:0.84rem"></div>',
+      onSubmit: async () => {
+        try {
+          const r = await fetch('/api/purchases/' + purchaseId, {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pin, force: forceDelete }),
+          });
+          const data = await r.json().catch(() => ({}));
+          if (r.status === 409 && data.requiresForce) {
+            forceDelete = true;
+            const warn = $('purchase-del-warn');
+            if (warn) {
+              warn.style.display = 'block';
+              warn.textContent = '\u26A0 ' + (data.error || 'Some stock from this purchase was already sold.') + ' Click "Force Delete Anyway" to proceed.';
+            }
+            const submitBtn = document.querySelector('#modal-overlay button[data-submit], #modal-submit-btn');
+            if (submitBtn) submitBtn.textContent = 'Force Delete Anyway';
+            return;
+          }
+          if (!r.ok) {
+            showModalError('Delete failed: ' + (data.error || r.status));
+            return;
+          }
+          closeModal();
+          loadReceiptsPanel();
+          window.__products = await api('/api/products');
+          renderProducts(window.__products);
+          if (stockPanel && stockPanel.style.display === 'block') loadStockPanel();
+          showToast('Purchase receipt deleted & stock reversed', 'info');
+        } catch (e) {
+          showModalError('Delete failed: ' + e.message);
+        }
+      }
+    });
+  });
+};
+
 window.viewPurchaseReceipt = async (purchaseId) => {
   try {
     const data = await api('/api/purchases/' + purchaseId);
@@ -8837,12 +8884,17 @@ window.viewPurchaseReceipt = async (purchaseId) => {
     openModal({
       title: 'Purchase ' + (p.purchase_no || ''),
       submitLabel: 'Print Receipt',
+      extraFooterHtml: '<button type="button" class="btn danger sm" id="deletePurchaseModalBtn" style="margin-right:auto">' + ICON_TRASH + ' Delete</button>',
       bodyHtml:
         '<div style="font-size:0.8rem;color:var(--color-muted-fg);display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">' +
           '<span>Supplier: <strong>' + esc(p.supplier_name || 'Direct Restock') + '</strong></span>' +
           '<span class="tnum">' + esc((p.created_at || '').slice(0, 16)) + '</span>' +
         '</div>' +
         '<pre id="modal-receipt" class="receipt-panel" style="margin:0;border:1px solid var(--color-border);border-radius:var(--radius-sm)">' + esc(data.receipt || '') + '</pre>',
+      onRender: () => {
+        const delBtn = $('deletePurchaseModalBtn');
+        if (delBtn) delBtn.onclick = () => window.deletePurchaseReceipt(p.id, p.purchase_no);
+      },
       onCancel: () => document.body.classList.remove('printing-modal'),
       onSubmit: async () => {
         document.body.classList.add('printing-modal');
@@ -10294,6 +10346,67 @@ function startServer(cfg) {
           const purchase = database.prepare("SELECT * FROM purchases WHERE id = ?").get(purchaseId);
           const receipt = generatePurchaseReceipt(purchase, lineItems, cfg);
           json(res, 201, { purchase, items: lineItems, receipt });
+        } catch (e) {
+          json(res, 500, { error: e.message });
+        }
+      });
+      return;
+    }
+    if (path.startsWith("/api/purchases/") && method === "DELETE") {
+      const id = path.split("/")[3];
+      let body = "";
+      req.on("data", (c) => {
+        body += c;
+      });
+      req.on("end", () => {
+        try {
+          const { pin, force } = JSON.parse(body || "{}");
+          const pinRow = database.prepare("SELECT value FROM settings WHERE key = 'owner_pin_hash'").get();
+          if (pinRow?.value) {
+            const hashed = createHash("sha256").update("fastbill-pin:" + String(pin || "")).digest("hex");
+            if (hashed !== pinRow.value) {
+              json(res, 403, { error: "Invalid Owner PIN" });
+              return;
+            }
+          }
+          const purchase = database.prepare("SELECT * FROM purchases WHERE id = ? OR purchase_no = ?").get(id, id);
+          if (!purchase) {
+            json(res, 404, { error: "Purchase receipt not found" });
+            return;
+          }
+          const items = database.prepare("SELECT product_id, name, quantity FROM purchase_items WHERE purchase_id = ?").all(purchase.id);
+          if (!force) {
+            const shortList = [];
+            for (const it of items) {
+              if (!it.product_id)
+                continue;
+              const st = database.prepare("SELECT quantity FROM stock WHERE product_id = ?").get(it.product_id);
+              const cur = Number(st?.quantity || 0);
+              const qty = Number(it.quantity || 0);
+              if (cur - qty < 0) {
+                shortList.push(`${it.name} (have ${cur}, purchase ${qty})`);
+              }
+            }
+            if (shortList.length > 0) {
+              json(res, 409, {
+                requiresForce: true,
+                error: "Stock already sold for: " + shortList.join(", ")
+              });
+              return;
+            }
+          }
+          const tx = database.transaction(() => {
+            for (const it of items) {
+              if (it.product_id) {
+                database.prepare("UPDATE stock SET quantity = MAX(0, quantity - ?), updated_at = datetime('now') WHERE product_id = ?").run(Number(it.quantity), it.product_id);
+                database.prepare("INSERT INTO stock_movements (product_id, change_qty, reason, reference_id) VALUES (?, ?, 'purchase_delete', ?)").run(it.product_id, -Number(it.quantity), purchase.purchase_no);
+              }
+            }
+            database.prepare("DELETE FROM purchase_items WHERE purchase_id = ?").run(purchase.id);
+            database.prepare("DELETE FROM purchases WHERE id = ?").run(purchase.id);
+          });
+          tx();
+          json(res, 200, { success: true, message: "Purchase receipt deleted" });
         } catch (e) {
           json(res, 500, { error: e.message });
         }

@@ -144,7 +144,7 @@ Brand and receipt settings are hidden from the public cashier bar and protected 
 - **From POS (`Receipts`)**:
   - Switch between **`Sales`** and **`Purchases`** tabs.
   - **Sales**: Search by invoice number / customer name / phone or filter by date, click **View** → **Print Receipt**, or **Delete** (owner PIN-protected; restores product stock and reverses customer credit).
-  - **Purchases**: Browse `PUR-...` purchase and restock receipts by supplier or receipt number, and click **View** → **Print Receipt**.
+  - **Purchases**: Browse `PUR-...` purchase and restock receipts by supplier or receipt number, click **View** → **Print Receipt**, or **Delete** (owner PIN-protected; reverses restocked stock and warns if any items were already sold).
 - **From Dashboard**: Click any invoice number in **Recent Sales** on `/dashboard` (or open a generated `PUR-...` receipt after restocking) to view and print its receipt.
 
 ---
