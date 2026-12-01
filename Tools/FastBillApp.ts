@@ -1250,9 +1250,9 @@ const POS_HTML = htmlPage(`
         <div class="fld"><label for="pInitialStock">Initial Stock</label><input id="pInitialStock" type="number" value="0"></div>
       </div>
       <div class="fld" style="margin-top:var(--space-2)">
-        <label>Product Icon</label>
+        <span class="fld-label" id="pIconLabel">Product Icon</span>
         <input type="hidden" id="pIcon" value="">
-        <div class="icon-trigger-row">
+        <div class="icon-trigger-row" role="group" aria-labelledby="pIconLabel">
           <span class="icon-preview" id="pIconPreview">Auto</span>
           <button type="button" class="btn secondary sm" id="pPickIconBtn">Choose Icon…</button>
           <button type="button" class="btn secondary sm" id="pClearIconBtn">Auto</button>
@@ -1284,9 +1284,9 @@ const POS_HTML = htmlPage(`
         <div class="fld"><label for="eActive">Active</label><select id="eActive"><option value="1">Yes</option><option value="0">No</option></select></div>
       </div>
       <div class="fld" style="margin-top:var(--space-2)">
-        <label>Product Icon</label>
+        <span class="fld-label" id="eIconLabel">Product Icon</span>
         <input type="hidden" id="eIcon" value="">
-        <div class="icon-trigger-row">
+        <div class="icon-trigger-row" role="group" aria-labelledby="eIconLabel">
           <span class="icon-preview" id="eIconPreview">Auto</span>
           <button type="button" class="btn secondary sm" id="ePickIconBtn">Choose Icon…</button>
           <button type="button" class="btn secondary sm" id="eClearIconBtn">Auto</button>
@@ -1935,7 +1935,7 @@ const POS_HTML = htmlPage(`
 .panel-search input:focus-visible { outline: 2px solid var(--color-accent); border-color: var(--color-accent); }
 .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--space-2); }
 .fld { display: flex; flex-direction: column; gap: 4px; }
-.fld label { font-size: 0.72rem; font-weight: 700; color: var(--color-muted-fg); text-transform: uppercase; letter-spacing: 0.03em; }
+.fld label, .fld .fld-label { font-size: 0.72rem; font-weight: 700; color: var(--color-muted-fg); text-transform: uppercase; letter-spacing: 0.03em; }
 .fld .req { color: var(--color-destructive); }
 .fld input, .fld select {
   padding: 8px 10px;
@@ -3033,8 +3033,8 @@ function applyDiscount() {
     submitLabel: 'Apply Discount',
     extraFooterHtml: discountValue > 0 ? '<button type="button" class="btn secondary" id="clear-disc-btn" style="margin-right:auto">Remove</button>' : '',
     bodyHtml:
-      '<div class="fld"><label>Discount Type</label>' +
-        '<div class="pill-group" id="disc-type-pills">' +
+      '<div class="fld"><span class="fld-label" id="discTypeLabel">Discount Type</span>' +
+        '<div class="pill-group" id="disc-type-pills" role="group" aria-labelledby="discTypeLabel">' +
           '<button type="button" class="pill-btn' + (selectedType === 'percentage' ? ' active' : '') + '" data-type="percentage">Percentage (%)</button>' +
           '<button type="button" class="pill-btn' + (selectedType === 'fixed' ? ' active' : '') + '" data-type="fixed">Fixed (₹)</button>' +
         '</div>' +
@@ -3088,8 +3088,8 @@ function addPaymentSplit() {
       '<div class="tot-row" style="padding:8px 10px;background:var(--color-bg);border-radius:6px;border:1px solid var(--color-border)">' +
         '<span>Remaining Due</span><strong class="tnum" id="split-rem">₹' + remaining.toFixed(2) + '</strong>' +
       '</div>' +
-      '<div class="fld"><label>Method</label>' +
-        '<div class="pill-group" id="split-type-pills">' +
+      '<div class="fld"><span class="fld-label" id="splitTypeLabel">Method</span>' +
+        '<div class="pill-group" id="split-type-pills" role="group" aria-labelledby="splitTypeLabel">' +
           '<button type="button" class="pill-btn active" data-type="cash">Cash</button>' +
           '<button type="button" class="pill-btn" data-type="card">Card</button>' +
           '<button type="button" class="pill-btn" data-type="upi">UPI</button>' +
@@ -3318,8 +3318,8 @@ function openCreditModal() {
       '<div class="tot-row" style="padding:10px 12px;background:var(--color-bg);border-radius:6px;border:1px solid var(--color-border)">' +
         '<span>Remaining Bill</span><strong class="tnum" style="font-size:1.15rem">₹' + remaining.toFixed(2) + '</strong>' +
       '</div>' +
-      '<div class="fld"><label>Upfront Payment Method</label>' +
-        '<div class="pill-group" id="credit-upfront-pills">' +
+      '<div class="fld"><span class="fld-label" id="creditUpfrontLabel">Upfront Payment Method</span>' +
+        '<div class="pill-group" id="credit-upfront-pills" role="group" aria-labelledby="creditUpfrontLabel">' +
           '<button type="button" class="pill-btn active" data-type="cash">Cash</button>' +
           '<button type="button" class="pill-btn" data-type="card">Card</button>' +
           '<button type="button" class="pill-btn" data-type="upi">UPI</button>' +
