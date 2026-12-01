@@ -4990,7 +4990,7 @@ __exportCjs(exports_commander, {
 
 // FastBillApp.ts
 var import_serialport = __toESM(require_dist16(), 1);
-import { execSync } from "child_process";
+import { execSync, spawnSync } from "child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import { join } from "path";
@@ -5485,6 +5485,7 @@ var DEFAULT_CONFIG = {
   scale_baud: 9600,
   scale_unit_multiplier: 1,
   printer_path: null,
+  receipt_width: 48,
   receipt_header: "",
   receipt_footer: "Thank you for visiting!",
   default_low_stock: 10,
@@ -5532,6 +5533,7 @@ function serializeConfig(cfg) {
     `printer_path = ${cfg.printer_path ? `"` + cfg.printer_path + `"` : "null"}`,
     "",
     "[receipt]",
+    `receipt_width = ${cfg.receipt_width}`,
     `receipt_header = "${cfg.receipt_header}"`,
     `receipt_footer = "${cfg.receipt_footer}"`,
     "",
@@ -5591,11 +5593,15 @@ function ensureSalesDiscountColumns(database) {
   if (!cols.has("round_off"))
     database.exec("ALTER TABLE sales ADD COLUMN round_off REAL NOT NULL DEFAULT 0");
 }
-function ensureProductIconColumn(database) {
+function ensureProductColumns(database) {
   const tableExists = database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'products'").get();
   if (!tableExists)
     return;
   const cols = new Set(database.prepare("PRAGMA table_info(products)").all().map((c) => c.name));
+  if (!cols.has("hsn_code"))
+    database.exec("ALTER TABLE products ADD COLUMN hsn_code TEXT");
+  if (!cols.has("bin_location"))
+    database.exec("ALTER TABLE products ADD COLUMN bin_location TEXT");
   if (!cols.has("icon"))
     database.exec("ALTER TABLE products ADD COLUMN icon TEXT");
 }
@@ -5632,7 +5638,7 @@ function openDb() {
   db.exec("PRAGMA journal_mode = WAL");
   db.exec("PRAGMA foreign_keys = ON");
   ensureSalesDiscountColumns(db);
-  ensureProductIconColumn(db);
+  ensureProductColumns(db);
   ensurePurchasesTables(db);
   return db;
 }
@@ -5678,6 +5684,8 @@ CREATE TABLE IF NOT EXISTS products (
   purchase_price REAL NOT NULL DEFAULT 0,
   sale_price REAL NOT NULL DEFAULT 0,
   low_stock_threshold REAL NOT NULL DEFAULT 0,
+  hsn_code TEXT,
+  bin_location TEXT,
   icon TEXT,
   active INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -5838,6 +5846,64 @@ function cmdConfigSet(key, value) {
   saveConfig(cfg);
   console.log(`Set ${key} = ${JSON.stringify(coerced)}`);
 }
+function listAvailablePrinters() {
+  const out = [];
+  const seen = new Set;
+  const add = (value, label) => {
+    if (!value || seen.has(value))
+      return;
+    seen.add(value);
+    out.push({ value, label });
+  };
+  try {
+    if (existsSync("/dev/usb")) {
+      for (const name of readdirSync("/dev/usb")) {
+        if (name.startsWith("lp"))
+          add(`/dev/usb/${name}`, `/dev/usb/${name}`);
+      }
+    }
+  } catch {}
+  try {
+    const res = spawnSync("lpstat", ["-e"], { encoding: "utf8", timeout: 2000 });
+    if (res.status === 0 && res.stdout) {
+      for (const line of res.stdout.split(/\r?\n/)) {
+        const q = line.trim();
+        if (q)
+          add(q, `CUPS: ${q}`);
+      }
+    }
+  } catch {}
+  add("/dev/usb/lp0", "/dev/usb/lp0");
+  add("/dev/usb/lp1", "/dev/usb/lp1");
+  add("cups:Default", "CUPS Default");
+  return out;
+}
+function buildEscPosPayload(text) {
+  const clean = String(text || "").replace(/\r\n?/g, `
+`).replace(/\u20B9/g, "Rs.").replace(/[^\x09\x0a\x20-\x7e]/g, " ");
+  return Buffer.from("\x1B@" + clean + `
+
+
+
+
+
+
+\x1DV\x00`, "ascii");
+}
+function printEscPosReceipt(text, target) {
+  const payload = buildEscPosPayload(text);
+  if (target.startsWith("/dev/")) {
+    writeFileSync(target, payload);
+    return;
+  }
+  const args = target === "cups:Default" ? ["-o", "raw"] : ["-d", target, "-o", "raw"];
+  const res = spawnSync("lp", args, { input: payload, encoding: "utf8", timeout: 5000 });
+  if (res.error)
+    throw res.error;
+  if (res.status !== 0) {
+    throw new Error((res.stderr || res.stdout || `lp exited with code ${res.status}`).trim());
+  }
+}
 async function cmdDoctor() {
   let ok = true;
   const check = (name, pass, detail) => {
@@ -5904,7 +5970,13 @@ async function cmdDoctor() {
     check("scale port", true, "not configured (optional)");
   }
   if (cfg.printer_path) {
-    check(`printer ${cfg.printer_path}`, existsSync(cfg.printer_path), "exists");
+    if (cfg.printer_path.startsWith("/")) {
+      check(`printer ${cfg.printer_path}`, existsSync(cfg.printer_path), "exists");
+    } else {
+      const printers = listAvailablePrinters().map((p) => p.value);
+      const found = cfg.printer_path === "cups:Default" || printers.includes(cfg.printer_path);
+      check(`printer ${cfg.printer_path}`, found, found ? "CUPS queue available" : "CUPS queue not found");
+    }
   } else {
     check("printer", true, "not configured (PDF fallback)");
   }
@@ -6277,7 +6349,7 @@ tbody tr:hover { background: var(--color-bg); }
 <script>
 const ICON_ALERT_JS = ${JSON.stringify(ICON_ALERT)};
 const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-async function api(path, opts={}){const o={method:'GET',headers:{'Content-Type':'application/json'},...opts};if(o.body)o.body=JSON.stringify(o.body);const r=await fetch(path,o);if(!r.ok)throw new Error(await r.text());return r.json();}
+async function api(path, opts={}){const o={method:'GET',headers:{'Content-Type':'application/json'},...opts};if(o.body)o.body=JSON.stringify(o.body);const r=await fetch(path,o);const text=await r.text();if(!r.ok)throw new Error(text||('HTTP '+r.status));return text?JSON.parse(text):null;}
 async function load(){
   const today=new Date().toISOString().slice(0,10);
   const [shop,daily,low,customers]=await Promise.all([
@@ -7348,8 +7420,9 @@ var POS_HTML = htmlPage(`
 .receipt-panel {
   padding: var(--space-3);
   font-family: ui-monospace, monospace;
-  font-size: 0.78rem;
-  white-space: pre-wrap;
+  font-size: 0.74rem;
+  white-space: pre;
+  overflow-x: auto;
   line-height: 1.45;
   color: var(--color-fg);
   max-height: 280px;
@@ -7448,6 +7521,7 @@ var POS_HTML = htmlPage(`
   .device-indicator .dev-text { display: none; }
 }
 @media print {
+  @page { size: 80mm auto; margin: 2mm; }
   body * { visibility: hidden; }
   body:not(.printing-modal) #receipt, body:not(.printing-modal) #receipt * { visibility: visible; }
   body:not(.printing-modal) #receipt { position: absolute; left: 0; top: 0; width: 100%; max-height: none; border: none; }
@@ -7510,7 +7584,7 @@ let discountValue = 0;
 let gstEnabled = false;
 let taxRatePercent = 18;
 let taxName = 'GST';
-let shopSettings = { shop_name: 'FastBill', receipt_header: '', receipt_footer: 'Thank you for visiting!', upi_id: '' };
+let shopSettings = { shop_name: 'FastBill', receipt_header: '', receipt_footer: 'Thank you for visiting!', upi_id: '', receipt_width: 48 };
 
 // ---------- Toast Notifications ----------
 function showToast(message, type = 'info') {
@@ -7617,13 +7691,21 @@ function setDeviceStatus(deviceKey, status, weight) {
 }
 
 document.querySelectorAll('.device-select').forEach(select => {
-  select.addEventListener('change', function() {
+  select.addEventListener('change', async function() {
     const key = this.id.replace('-select', '');
     const state = deviceState[key];
     if (state) {
       state.selectedDevice = this.value === 'none' ? null : (this.value || null);
       state.status = state.selectedDevice ? 'connected' : 'offline';
       updateDeviceIndicator(key);
+      if (key === 'printer') {
+        try {
+          await api('/api/printer', { method: 'POST', body: { printer_path: state.selectedDevice } });
+          showToast(state.selectedDevice ? 'Printer set to ' + state.selectedDevice : 'Printer cleared (browser print)', 'info');
+        } catch (e) {
+          showToast('Failed to save printer: ' + e.message, 'error');
+        }
+      }
     }
     this.style.display = 'none';
   });
@@ -7651,8 +7733,9 @@ async function api(path, { method = 'GET', body } = {}) {
   const opts = { method, headers: { 'Content-Type': 'application/json' } };
   if (body) opts.body = JSON.stringify(body);
   const r = await fetch(path, opts);
-  if (!r.ok) throw new Error((await r.text()) || r.status);
-  return r.json();
+  const text = await r.text();
+  if (!r.ok) throw new Error(text || ('HTTP ' + r.status));
+  return text ? JSON.parse(text) : null;
 }
 
 window.__customers = [];
@@ -7768,6 +7851,12 @@ function openShopSettingsModal(verifiedPin) {
       '<div class="fld"><label for="msShopName">Brand / Shop Name <span class="req">*</span></label><input id="msShopName" value="' + esc(shopSettings.shop_name) + '" placeholder="e.g. Sri Lakshmi Stores" required></div>' +
       '<div class="fld"><label for="msHeader">Print Header (use | for new line)</label><input id="msHeader" value="' + esc(shopSettings.receipt_header) + '" placeholder="e.g. MG Road | Ph: 9876543210 | GSTIN: ..."></div>' +
       '<div class="fld"><label for="msFooter">Print Footer</label><input id="msFooter" value="' + esc(shopSettings.receipt_footer) + '" placeholder="Thank you for visiting!"></div>' +
+      '<div class="fld"><label for="msReceiptWidth">Paper Width (Thermal Printer)</label>' +
+        '<select id="msReceiptWidth">' +
+          '<option value="48"' + (Number(shopSettings.receipt_width) === 48 ? ' selected' : '') + '>80mm (48 columns \u2014 Standard)</option>' +
+          '<option value="42"' + (Number(shopSettings.receipt_width) === 42 ? ' selected' : '') + '>80mm (42 columns \u2014 Compact)</option>' +
+          '<option value="32"' + (Number(shopSettings.receipt_width) === 32 ? ' selected' : '') + '>58mm (32 columns)</option>' +
+        '</select></div>' +
       '<div class="fld"><label for="msUpiId">Shop UPI ID / VPA (for QR code)</label><input id="msUpiId" value="' + esc(shopSettings.upi_id || '') + '" placeholder="e.g. myshop@okicici"></div>' +
       '<div class="fld"><label for="msNewPin">Change Owner PIN (optional, 4+ chars)</label><input id="msNewPin" type="password" inputmode="numeric" placeholder="Leave blank to keep current PIN"></div>',
     onSubmit: async () => {
@@ -7784,6 +7873,7 @@ function openShopSettingsModal(verifiedPin) {
             shop_name: name,
             receipt_header: $('msHeader').value.trim(),
             receipt_footer: $('msFooter').value.trim(),
+            receipt_width: Number($('msReceiptWidth').value) || 48,
             upi_id: $('msUpiId').value.trim(),
             pin: verifiedPin
           }
@@ -7799,7 +7889,8 @@ function openShopSettingsModal(verifiedPin) {
           shop_name: res.shop_name || name,
           receipt_header: res.receipt_header || '',
           receipt_footer: res.receipt_footer || '',
-          upi_id: res.upi_id || ''
+          upi_id: res.upi_id || '',
+          receipt_width: Number(res.receipt_width) || 48
         };
         const sn = $('shopName');
         if (sn) sn.textContent = shopSettings.shop_name;
@@ -7887,15 +7978,57 @@ async function ensureIconsLoaded() {
   return window.__itemIcons;
 }
 
+async function syncPrinters() {
+  try {
+    const data = await api('/api/printers');
+    const sel = $('printer-select');
+    if (sel && data && Array.isArray(data.devices)) {
+      let opts = '<option value="">-- Select Printer --</option>';
+      data.devices.forEach(d => {
+        opts += '<option value="' + esc(d.value) + '">' + esc(d.label) + '</option>';
+      });
+      if (data.configured && !data.devices.some(d => d.value === data.configured)) {
+        opts += '<option value="' + esc(data.configured) + '">' + esc(data.configured) + '</option>';
+      }
+      opts += '<option value="none">None (Browser Print)</option>';
+      sel.innerHTML = opts;
+      if (data.configured) sel.value = data.configured;
+    }
+    if (data && data.configured) {
+      deviceState.printer.selectedDevice = data.configured;
+      deviceState.printer.status = 'connected';
+      updateDeviceIndicator('printer');
+    }
+  } catch (e) { console.error('load printers failed', e); }
+}
+
+async function printReceiptText(text, isModal) {
+  const target = deviceState.printer.selectedDevice;
+  if (target && text) {
+    try {
+      await api('/api/print', { method: 'POST', body: { text, device: target } });
+      showToast('Sent receipt to ' + target, 'success');
+      return;
+    } catch (e) {
+      showToast('Printer error (' + target + '): ' + e.message, 'error');
+      return;
+    }
+  }
+  if (isModal) document.body.classList.add('printing-modal');
+  window.print();
+  if (isModal) setTimeout(() => document.body.classList.remove('printing-modal'), 500);
+}
+
 async function load() {
-  const [shop, products] = await Promise.all([api('/api/shop'), api('/api/products'), ensureIconsLoaded()]);
+  const [shop, products] = await Promise.all([api('/api/shop'), api('/api/products'), ensureIconsLoaded(), syncPrinters()]);
   if (shop) {
     const sName = shop.shop_name || shop.name || 'FastBill';
     shopSettings = {
       shop_name: sName,
       receipt_header: shop.receipt_header || '',
       receipt_footer: shop.receipt_footer || 'Thank you for visiting!',
-      upi_id: shop.upi_id || ''
+      upi_id: shop.upi_id || '',
+      receipt_width: Number(shop.receipt_width) || 48
     };
     const sn = $('shopName');
     if (sn) sn.textContent = sName;
@@ -8705,7 +8838,7 @@ on('creditBtn', 'onclick', openCreditModal);
 on('discountBtn', 'onclick', applyDiscount);
 on('splitBtn', 'onclick', addPaymentSplit);
 on('clearBtn', 'onclick', clearPayments);
-on('printReceiptBtn', 'onclick', () => window.print());
+on('printReceiptBtn', 'onclick', () => printReceiptText(receiptEl.textContent || '', false));
 on('closeReceiptBtn', 'onclick', () => { receiptWrapEl.style.display = 'none'; });
 
 // ---------- Panels ----------
@@ -8897,9 +9030,7 @@ window.viewPurchaseReceipt = async (purchaseId) => {
       },
       onCancel: () => document.body.classList.remove('printing-modal'),
       onSubmit: async () => {
-        document.body.classList.add('printing-modal');
-        window.print();
-        setTimeout(() => document.body.classList.remove('printing-modal'), 500);
+        await printReceiptText(data.receipt || '', true);
       }
     });
   } catch (e) {
@@ -9052,9 +9183,7 @@ window.viewReceipt = async (saleId) => {
       },
       onCancel: () => document.body.classList.remove('printing-modal'),
       onSubmit: async () => {
-        document.body.classList.add('printing-modal');
-        window.print();
-        setTimeout(() => document.body.classList.remove('printing-modal'), 500);
+        await printReceiptText(data.receipt || '', true);
       }
     });
   } catch (e) {
@@ -9461,333 +9590,388 @@ function startServer(cfg) {
     updated_at: Date.now()
   };
   const server = createServer((req, res) => {
-    const url = new URL(req.url || "", "http://localhost:" + PORT);
-    const path = url.pathname;
-    const method = req.method || "GET";
-    if (path === "/healthz") {
-      json(res, 200, { ok: true, service: "fastbill" });
-      return;
-    }
-    if (path === "/" || path === "/pos") {
-      res.writeHead(200, { "Content-Type": "text/html" });
-      res.end(POS_HTML);
-      return;
-    }
-    if (path === "/dashboard") {
-      res.writeHead(200, { "Content-Type": "text/html" });
-      res.end(DASHBOARD_HTML);
-      return;
-    }
-    if (path === "/upi-qrcode") {
-      res.writeHead(200, { "Content-Type": "text/html" });
-      res.end(UPI_QRCODE_HTML);
-      return;
-    }
-    if (path === "/app.js") {
-      res.writeHead(200, { "Content-Type": "application/javascript", "Cache-Control": "no-store" });
-      res.end(APP_JS);
-      return;
-    }
-    if (path === "/api/icons" && method === "GET") {
-      res.writeHead(200, {
-        "Content-Type": "application/json",
-        "Cache-Control": "public, max-age=3600"
-      });
-      res.end(ITEM_ICONS_JSON);
-      return;
-    }
-    if (path === "/api/qr" && method === "GET") {
-      const text = url.searchParams.get("text") || "";
-      if (!text) {
-        json(res, 400, { error: "text query parameter required" });
+    try {
+      const url = new URL(req.url || "", "http://localhost:" + PORT);
+      const path = url.pathname;
+      const method = req.method || "GET";
+      if (path === "/healthz") {
+        json(res, 200, { ok: true, service: "fastbill" });
         return;
       }
-      try {
-        json(res, 200, { svg: generateQrSvg(text, 220) });
-      } catch (e) {
-        json(res, 400, { error: e.message });
+      if (path === "/" || path === "/pos") {
+        res.writeHead(200, { "Content-Type": "text/html" });
+        res.end(POS_HTML);
+        return;
       }
-      return;
-    }
-    if (path === "/api/upi-display" && method === "GET") {
-      const upiRow = database.prepare("SELECT value FROM settings WHERE key = 'upi_id'").get();
-      json(res, 200, {
-        ...upiDisplayState,
-        shop_name: cfg.shop_name,
-        upi_id: upiRow?.value || upiDisplayState.upi_id
-      });
-      return;
-    }
-    if (path === "/api/upi-display" && method === "POST") {
-      let body = "";
-      req.on("data", (c) => {
-        body += c;
-      });
-      req.on("end", () => {
-        try {
-          const { status, amount } = JSON.parse(body || "{}");
-          const st = status === "paying" || status === "paid" ? status : "idle";
-          const amt = Number(amount) || 0;
-          const upiId = (database.prepare("SELECT value FROM settings WHERE key = 'upi_id'").get()?.value || "").trim();
-          let qrSvg = "";
-          if (st === "paying" && amt > 0 && upiId) {
-            const uri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(cfg.shop_name)}&am=${amt.toFixed(2)}&cu=INR`;
-            qrSvg = generateQrSvg(uri, 280);
-          }
-          upiDisplayState = {
-            status: st,
-            shop_name: cfg.shop_name,
-            upi_id: upiId,
-            amount: amt,
-            qr_svg: qrSvg,
-            updated_at: Date.now()
-          };
-          json(res, 200, upiDisplayState);
-        } catch (e) {
-          json(res, 400, { error: e.message });
-        }
-      });
-      return;
-    }
-    if (path === "/api/backup" && method === "POST") {
-      try {
-        const result = createDbBackup(database);
-        json(res, 200, result);
-      } catch (e) {
-        json(res, 500, { error: e.message });
+      if (path === "/dashboard") {
+        res.writeHead(200, { "Content-Type": "text/html" });
+        res.end(DASHBOARD_HTML);
+        return;
       }
-      return;
-    }
-    if (path === "/api/backup/download" && method === "GET") {
-      try {
-        const result = createDbBackup(database);
-        const data = readFileSync(result.file);
-        const fname = `fastbill-backup-${new Date().toISOString().slice(0, 10)}.sqlite`;
+      if (path === "/upi-qrcode") {
+        res.writeHead(200, { "Content-Type": "text/html" });
+        res.end(UPI_QRCODE_HTML);
+        return;
+      }
+      if (path === "/app.js") {
+        res.writeHead(200, { "Content-Type": "application/javascript", "Cache-Control": "no-store" });
+        res.end(APP_JS);
+        return;
+      }
+      if (path === "/api/icons" && method === "GET") {
         res.writeHead(200, {
-          "Content-Type": "application/x-sqlite3",
-          "Content-Disposition": `attachment; filename="${fname}"`,
-          "Content-Length": data.length
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=3600"
         });
-        res.end(data);
-      } catch (e) {
-        json(res, 500, { error: e.message });
+        res.end(ITEM_ICONS_JSON);
+        return;
       }
-      return;
-    }
-    if (path === "/api/shop" && method === "GET") {
-      const row = database.prepare("SELECT * FROM shop_profile WHERE id = 1").get();
-      const pinRow = database.prepare("SELECT value FROM settings WHERE key = 'owner_pin_hash'").get();
-      const upiRow = database.prepare("SELECT value FROM settings WHERE key = 'upi_id'").get();
-      json(res, 200, {
-        ...row || { name: cfg.shop_name, currency: cfg.currency },
-        shop_name: cfg.shop_name,
-        receipt_header: cfg.receipt_header,
-        receipt_footer: cfg.receipt_footer,
-        gst_enabled: cfg.gst_enabled,
-        tax_rate_percent: cfg.tax_rate_percent,
-        tax_name: cfg.tax_name,
-        pin_configured: Boolean(pinRow?.value),
-        upi_id: upiRow?.value || ""
-      });
-      return;
-    }
-    if (path === "/api/owner-pin/verify" && method === "POST") {
-      let body = "";
-      req.on("data", (c) => {
-        body += c;
-      });
-      req.on("end", () => {
+      if (path === "/api/qr" && method === "GET") {
+        const text = url.searchParams.get("text") || "";
+        if (!text) {
+          json(res, 400, { error: "text query parameter required" });
+          return;
+        }
         try {
-          const { pin } = JSON.parse(body || "{}");
-          const pinRow = database.prepare("SELECT value FROM settings WHERE key = 'owner_pin_hash'").get();
-          if (!pinRow?.value) {
-            json(res, 200, { valid: true, pin_configured: false });
-            return;
-          }
-          const hashed = createHash("sha256").update("fastbill-pin:" + String(pin || "")).digest("hex");
-          if (hashed !== pinRow.value) {
-            json(res, 403, { error: "Invalid Owner PIN" });
-            return;
-          }
-          json(res, 200, { valid: true, pin_configured: true });
+          json(res, 200, { svg: generateQrSvg(text, 220) });
         } catch (e) {
           json(res, 400, { error: e.message });
         }
-      });
-      return;
-    }
-    if (path === "/api/owner-pin/set" && method === "POST") {
-      let body = "";
-      req.on("data", (c) => {
-        body += c;
-      });
-      req.on("end", () => {
-        try {
-          const { current_pin, new_pin } = JSON.parse(body || "{}");
-          const next = String(new_pin || "").trim();
-          if (next.length < 4 || next.length > 12) {
-            json(res, 400, { error: "PIN must be 4 to 12 characters" });
-            return;
+        return;
+      }
+      if (path === "/api/upi-display" && method === "GET") {
+        const upiRow = database.prepare("SELECT value FROM settings WHERE key = 'upi_id'").get();
+        json(res, 200, {
+          ...upiDisplayState,
+          shop_name: cfg.shop_name,
+          upi_id: upiRow?.value || upiDisplayState.upi_id
+        });
+        return;
+      }
+      if (path === "/api/upi-display" && method === "POST") {
+        let body = "";
+        req.on("data", (c) => {
+          body += c;
+        });
+        req.on("end", () => {
+          try {
+            const { status, amount } = JSON.parse(body || "{}");
+            const st = status === "paying" || status === "paid" ? status : "idle";
+            const amt = Number(amount) || 0;
+            const upiId = (database.prepare("SELECT value FROM settings WHERE key = 'upi_id'").get()?.value || "").trim();
+            let qrSvg = "";
+            if (st === "paying" && amt > 0 && upiId) {
+              const uri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(cfg.shop_name)}&am=${amt.toFixed(2)}&cu=INR`;
+              qrSvg = generateQrSvg(uri, 280);
+            }
+            upiDisplayState = {
+              status: st,
+              shop_name: cfg.shop_name,
+              upi_id: upiId,
+              amount: amt,
+              qr_svg: qrSvg,
+              updated_at: Date.now()
+            };
+            json(res, 200, upiDisplayState);
+          } catch (e) {
+            json(res, 400, { error: e.message });
           }
-          const pinRow = database.prepare("SELECT value FROM settings WHERE key = 'owner_pin_hash'").get();
-          if (pinRow?.value) {
-            const curHash = createHash("sha256").update("fastbill-pin:" + String(current_pin || "")).digest("hex");
-            if (curHash !== pinRow.value) {
-              json(res, 403, { error: "Current Owner PIN is incorrect" });
+        });
+        return;
+      }
+      if (path === "/api/backup" && method === "POST") {
+        try {
+          const result = createDbBackup(database);
+          json(res, 200, result);
+        } catch (e) {
+          json(res, 500, { error: e.message });
+        }
+        return;
+      }
+      if (path === "/api/backup/download" && method === "GET") {
+        try {
+          const result = createDbBackup(database);
+          const data = readFileSync(result.file);
+          const fname = `fastbill-backup-${new Date().toISOString().slice(0, 10)}.sqlite`;
+          res.writeHead(200, {
+            "Content-Type": "application/x-sqlite3",
+            "Content-Disposition": `attachment; filename="${fname}"`,
+            "Content-Length": data.length
+          });
+          res.end(data);
+        } catch (e) {
+          json(res, 500, { error: e.message });
+        }
+        return;
+      }
+      if (path === "/api/shop" && method === "GET") {
+        const row = database.prepare("SELECT * FROM shop_profile WHERE id = 1").get();
+        const pinRow = database.prepare("SELECT value FROM settings WHERE key = 'owner_pin_hash'").get();
+        const upiRow = database.prepare("SELECT value FROM settings WHERE key = 'upi_id'").get();
+        json(res, 200, {
+          ...row || { name: cfg.shop_name, currency: cfg.currency },
+          shop_name: cfg.shop_name,
+          receipt_width: getReceiptWidth(cfg),
+          receipt_header: cfg.receipt_header,
+          receipt_footer: cfg.receipt_footer,
+          gst_enabled: cfg.gst_enabled,
+          tax_rate_percent: cfg.tax_rate_percent,
+          tax_name: cfg.tax_name,
+          pin_configured: Boolean(pinRow?.value),
+          upi_id: upiRow?.value || ""
+        });
+        return;
+      }
+      if (path === "/api/owner-pin/verify" && method === "POST") {
+        let body = "";
+        req.on("data", (c) => {
+          body += c;
+        });
+        req.on("end", () => {
+          try {
+            const { pin } = JSON.parse(body || "{}");
+            const pinRow = database.prepare("SELECT value FROM settings WHERE key = 'owner_pin_hash'").get();
+            if (!pinRow?.value) {
+              json(res, 200, { valid: true, pin_configured: false });
               return;
             }
-          }
-          const nextHash = createHash("sha256").update("fastbill-pin:" + next).digest("hex");
-          database.prepare("INSERT INTO settings (key, value) VALUES ('owner_pin_hash', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(nextHash);
-          json(res, 200, { success: true, pin_configured: true });
-        } catch (e) {
-          json(res, 400, { error: e.message });
-        }
-      });
-      return;
-    }
-    if (path === "/api/shop" && method === "POST") {
-      let body = "";
-      req.on("data", (c) => {
-        body += c;
-      });
-      req.on("end", () => {
-        try {
-          const { shop_name, receipt_header, receipt_footer, upi_id, pin } = JSON.parse(body || "{}");
-          const pinRow = database.prepare("SELECT value FROM settings WHERE key = 'owner_pin_hash'").get();
-          if (pinRow?.value) {
             const hashed = createHash("sha256").update("fastbill-pin:" + String(pin || "")).digest("hex");
             if (hashed !== pinRow.value) {
               json(res, 403, { error: "Invalid Owner PIN" });
               return;
             }
+            json(res, 200, { valid: true, pin_configured: true });
+          } catch (e) {
+            json(res, 400, { error: e.message });
           }
-          const name = String(shop_name || "").trim();
-          if (!name) {
-            json(res, 400, { error: "shop_name is required" });
-            return;
-          }
-          cfg.shop_name = name;
-          if (receipt_header !== undefined)
-            cfg.receipt_header = String(receipt_header).trim();
-          if (receipt_footer !== undefined)
-            cfg.receipt_footer = String(receipt_footer).trim();
-          saveConfig(cfg);
-          database.prepare("UPDATE shop_profile SET name = ? WHERE id = 1").run(name);
-          if (upi_id !== undefined) {
-            database.prepare("INSERT INTO settings (key, value) VALUES ('upi_id', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(upi_id).trim());
-          }
-          const savedUpi = database.prepare("SELECT value FROM settings WHERE key = 'upi_id'").get()?.value || "";
-          json(res, 200, {
-            shop_name: cfg.shop_name,
-            receipt_header: cfg.receipt_header,
-            receipt_footer: cfg.receipt_footer,
-            upi_id: savedUpi
-          });
-        } catch (e) {
-          json(res, 400, { error: e.message });
-        }
-      });
-      return;
-    }
-    if (path === "/api/config/gst" && method === "POST") {
-      let body = "";
-      req.on("data", (c) => {
-        body += c;
-      });
-      req.on("end", () => {
-        try {
-          const { gst_enabled, tax_rate_percent } = JSON.parse(body || "{}");
-          if (gst_enabled !== undefined)
-            cfg.gst_enabled = Boolean(gst_enabled);
-          if (tax_rate_percent !== undefined) {
-            const rate = Number(tax_rate_percent);
-            if (!Number.isFinite(rate) || rate < 0 || rate > 100) {
-              json(res, 400, { error: "tax_rate_percent must be between 0 and 100" });
-              return;
-            }
-            cfg.tax_rate_percent = rate;
-          }
-          saveConfig(cfg);
-          json(res, 200, {
-            gst_enabled: cfg.gst_enabled,
-            tax_rate_percent: cfg.tax_rate_percent,
-            tax_name: cfg.tax_name
-          });
-        } catch (e) {
-          json(res, 400, { error: e.message });
-        }
-      });
-      return;
-    }
-    if (path === "/api/products" && method === "GET") {
-      const search = url.searchParams.get("search") || "";
-      let rows;
-      if (search) {
-        rows = database.prepare(PRODUCT_SELECT + " WHERE p.active = 1 AND (p.name LIKE ? OR p.sku LIKE ?) ORDER BY p.name LIMIT 50").all(`%${search}%`, `%${search}%`);
-      } else {
-        rows = database.prepare(PRODUCT_SELECT + " WHERE p.active = 1 ORDER BY p.name LIMIT 200").all();
-      }
-      json(res, 200, rows);
-      return;
-    }
-    if (path === "/api/products" && method === "POST") {
-      let body = "";
-      req.on("data", (c) => {
-        body += c;
-      });
-      req.on("end", () => {
-        try {
-          const { sku, name, category, unit, purchase_price, sale_price, low_stock_threshold, hsn_code, bin_location, icon, initial_stock } = JSON.parse(body);
-          if (!name) {
-            json(res, 400, { error: "name required" });
-            return;
-          }
-          const unitRow = database.prepare("SELECT id FROM units WHERE name = ?").get(unit || "piece");
-          if (!unitRow) {
-            json(res, 400, { error: "unknown unit: " + (unit || "piece") });
-            return;
-          }
-          const info = database.prepare("INSERT OR IGNORE INTO products (sku, name, category, unit_id, purchase_price, sale_price, low_stock_threshold, hsn_code, bin_location, icon, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)").run(sku || null, name, category || null, unitRow.id, Number(purchase_price) || 0, Number(sale_price) || 0, Number(low_stock_threshold) || 0, hsn_code || null, bin_location || null, icon || null);
-          if (info.changes === 0) {
-            json(res, 409, { error: "product with this SKU already exists" });
-            return;
-          }
-          const productId = info.lastInsertRowid;
-          database.prepare("INSERT OR IGNORE INTO stock (product_id, quantity, updated_at) VALUES (?, ?, datetime('now'))").run(productId, Number(initial_stock) || 0);
-          const row = database.prepare(PRODUCT_SELECT + " WHERE p.id = ?").get(productId);
-          json(res, 201, row);
-        } catch (e) {
-          json(res, 500, { error: e.message });
-        }
-      });
-      return;
-    }
-    if (path === "/api/scale/weigh" && method === "GET") {
-      if (!cfg.scale_port) {
-        json(res, 400, { error: "scale not configured" });
+        });
         return;
       }
-      testScalePort(cfg.scale_port, cfg.scale_baud).then((w) => {
-        const kg = Number(w) / cfg.scale_unit_multiplier;
-        json(res, 200, { weight_raw: w, weight_kg: kg, unit: cfg.scale_unit_multiplier === 1000 ? "g" : "kg" });
-      }).catch((e) => json(res, 500, { error: e.message }));
-      return;
-    }
-    if (path === "/api/sales" && method === "GET") {
-      const search = (url.searchParams.get("search") || "").trim();
-      const date = (url.searchParams.get("date") || "").trim();
-      const where = [];
-      const params = [];
-      if (date) {
-        where.push("date(s.created_at) = ?");
-        params.push(date);
+      if (path === "/api/owner-pin/set" && method === "POST") {
+        let body = "";
+        req.on("data", (c) => {
+          body += c;
+        });
+        req.on("end", () => {
+          try {
+            const { current_pin, new_pin } = JSON.parse(body || "{}");
+            const next = String(new_pin || "").trim();
+            if (next.length < 4 || next.length > 12) {
+              json(res, 400, { error: "PIN must be 4 to 12 characters" });
+              return;
+            }
+            const pinRow = database.prepare("SELECT value FROM settings WHERE key = 'owner_pin_hash'").get();
+            if (pinRow?.value) {
+              const curHash = createHash("sha256").update("fastbill-pin:" + String(current_pin || "")).digest("hex");
+              if (curHash !== pinRow.value) {
+                json(res, 403, { error: "Current Owner PIN is incorrect" });
+                return;
+              }
+            }
+            const nextHash = createHash("sha256").update("fastbill-pin:" + next).digest("hex");
+            database.prepare("INSERT INTO settings (key, value) VALUES ('owner_pin_hash', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(nextHash);
+            json(res, 200, { success: true, pin_configured: true });
+          } catch (e) {
+            json(res, 400, { error: e.message });
+          }
+        });
+        return;
       }
-      if (search) {
-        where.push("(s.invoice_no LIKE ? OR COALESCE(c.name, '') LIKE ? OR COALESCE(c.phone, '') LIKE ?)");
-        params.push(`%${search}%`, `%${search}%`, `%${search}%`);
+      if (path === "/api/shop" && method === "POST") {
+        let body = "";
+        req.on("data", (c) => {
+          body += c;
+        });
+        req.on("end", () => {
+          try {
+            const { shop_name, receipt_header, receipt_footer, receipt_width, upi_id, pin } = JSON.parse(body || "{}");
+            const pinRow = database.prepare("SELECT value FROM settings WHERE key = 'owner_pin_hash'").get();
+            if (pinRow?.value) {
+              const hashed = createHash("sha256").update("fastbill-pin:" + String(pin || "")).digest("hex");
+              if (hashed !== pinRow.value) {
+                json(res, 403, { error: "Invalid Owner PIN" });
+                return;
+              }
+            }
+            const name = String(shop_name || "").trim();
+            if (!name) {
+              json(res, 400, { error: "shop_name is required" });
+              return;
+            }
+            cfg.shop_name = name;
+            if (receipt_header !== undefined)
+              cfg.receipt_header = String(receipt_header).trim();
+            if (receipt_footer !== undefined)
+              cfg.receipt_footer = String(receipt_footer).trim();
+            if (receipt_width !== undefined) {
+              const rw = Math.round(Number(receipt_width));
+              if (Number.isFinite(rw) && rw >= 24 && rw <= 80)
+                cfg.receipt_width = rw;
+            }
+            saveConfig(cfg);
+            database.prepare("UPDATE shop_profile SET name = ? WHERE id = 1").run(name);
+            if (upi_id !== undefined) {
+              database.prepare("INSERT INTO settings (key, value) VALUES ('upi_id', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(upi_id).trim());
+            }
+            const savedUpi = database.prepare("SELECT value FROM settings WHERE key = 'upi_id'").get()?.value || "";
+            json(res, 200, {
+              shop_name: cfg.shop_name,
+              receipt_width: getReceiptWidth(cfg),
+              receipt_header: cfg.receipt_header,
+              receipt_footer: cfg.receipt_footer,
+              upi_id: savedUpi
+            });
+          } catch (e) {
+            json(res, 400, { error: e.message });
+          }
+        });
+        return;
       }
-      const sql = `
+      if (path === "/api/printers" && method === "GET") {
+        json(res, 200, { configured: cfg.printer_path, devices: listAvailablePrinters() });
+        return;
+      }
+      if (path === "/api/printer" && method === "POST") {
+        let body = "";
+        req.on("data", (c) => {
+          body += c;
+        });
+        req.on("end", () => {
+          try {
+            const { printer_path } = JSON.parse(body || "{}");
+            const val = printer_path ? String(printer_path).trim() : null;
+            cfg.printer_path = val === "none" ? null : val;
+            saveConfig(cfg);
+            json(res, 200, { printer_path: cfg.printer_path });
+          } catch (e) {
+            json(res, 400, { error: e.message });
+          }
+        });
+        return;
+      }
+      if (path === "/api/print" && method === "POST") {
+        let body = "";
+        req.on("data", (c) => {
+          body += c;
+        });
+        req.on("end", () => {
+          try {
+            const { text, device } = JSON.parse(body || "{}");
+            const target = (device ? String(device).trim() : "") || cfg.printer_path || "";
+            if (!target || target === "none") {
+              json(res, 400, { error: "no thermal printer configured" });
+              return;
+            }
+            if (!text) {
+              json(res, 400, { error: "receipt text required" });
+              return;
+            }
+            printEscPosReceipt(String(text), target);
+            json(res, 200, { ok: true, target });
+          } catch (e) {
+            json(res, 500, { error: e.message });
+          }
+        });
+        return;
+      }
+      if (path === "/api/config/gst" && method === "POST") {
+        let body = "";
+        req.on("data", (c) => {
+          body += c;
+        });
+        req.on("end", () => {
+          try {
+            const { gst_enabled, tax_rate_percent } = JSON.parse(body || "{}");
+            if (gst_enabled !== undefined)
+              cfg.gst_enabled = Boolean(gst_enabled);
+            if (tax_rate_percent !== undefined) {
+              const rate = Number(tax_rate_percent);
+              if (!Number.isFinite(rate) || rate < 0 || rate > 100) {
+                json(res, 400, { error: "tax_rate_percent must be between 0 and 100" });
+                return;
+              }
+              cfg.tax_rate_percent = rate;
+            }
+            saveConfig(cfg);
+            json(res, 200, {
+              gst_enabled: cfg.gst_enabled,
+              tax_rate_percent: cfg.tax_rate_percent,
+              tax_name: cfg.tax_name
+            });
+          } catch (e) {
+            json(res, 400, { error: e.message });
+          }
+        });
+        return;
+      }
+      if (path === "/api/products" && method === "GET") {
+        const search = url.searchParams.get("search") || "";
+        let rows;
+        if (search) {
+          rows = database.prepare(PRODUCT_SELECT + " WHERE p.active = 1 AND (p.name LIKE ? OR p.sku LIKE ?) ORDER BY p.name LIMIT 50").all(`%${search}%`, `%${search}%`);
+        } else {
+          rows = database.prepare(PRODUCT_SELECT + " WHERE p.active = 1 ORDER BY p.name LIMIT 200").all();
+        }
+        json(res, 200, rows);
+        return;
+      }
+      if (path === "/api/products" && method === "POST") {
+        let body = "";
+        req.on("data", (c) => {
+          body += c;
+        });
+        req.on("end", () => {
+          try {
+            const { sku, name, category, unit, purchase_price, sale_price, low_stock_threshold, hsn_code, bin_location, icon, initial_stock } = JSON.parse(body);
+            if (!name) {
+              json(res, 400, { error: "name required" });
+              return;
+            }
+            const unitRow = database.prepare("SELECT id FROM units WHERE name = ?").get(unit || "piece");
+            if (!unitRow) {
+              json(res, 400, { error: "unknown unit: " + (unit || "piece") });
+              return;
+            }
+            const info = database.prepare("INSERT OR IGNORE INTO products (sku, name, category, unit_id, purchase_price, sale_price, low_stock_threshold, hsn_code, bin_location, icon, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)").run(sku || null, name, category || null, unitRow.id, Number(purchase_price) || 0, Number(sale_price) || 0, Number(low_stock_threshold) || 0, hsn_code || null, bin_location || null, icon || null);
+            if (info.changes === 0) {
+              json(res, 409, { error: "product with this SKU already exists" });
+              return;
+            }
+            const productId = info.lastInsertRowid;
+            database.prepare("INSERT OR IGNORE INTO stock (product_id, quantity, updated_at) VALUES (?, ?, datetime('now'))").run(productId, Number(initial_stock) || 0);
+            const row = database.prepare(PRODUCT_SELECT + " WHERE p.id = ?").get(productId);
+            json(res, 201, row);
+          } catch (e) {
+            json(res, 500, { error: e.message });
+          }
+        });
+        return;
+      }
+      if (path === "/api/scale/weigh" && method === "GET") {
+        if (!cfg.scale_port) {
+          json(res, 400, { error: "scale not configured" });
+          return;
+        }
+        testScalePort(cfg.scale_port, cfg.scale_baud).then((w) => {
+          const kg = Number(w) / cfg.scale_unit_multiplier;
+          json(res, 200, { weight_raw: w, weight_kg: kg, unit: cfg.scale_unit_multiplier === 1000 ? "g" : "kg" });
+        }).catch((e) => json(res, 500, { error: e.message }));
+        return;
+      }
+      if (path === "/api/sales" && method === "GET") {
+        const search = (url.searchParams.get("search") || "").trim();
+        const date = (url.searchParams.get("date") || "").trim();
+        const where = [];
+        const params = [];
+        if (date) {
+          where.push("date(s.created_at) = ?");
+          params.push(date);
+        }
+        if (search) {
+          where.push("(s.invoice_no LIKE ? OR COALESCE(c.name, '') LIKE ? OR COALESCE(c.phone, '') LIKE ?)");
+          params.push(`%${search}%`, `%${search}%`, `%${search}%`);
+        }
+        const sql = `
         SELECT s.id, s.invoice_no, s.customer_id, c.name AS customer_name,
                s.subtotal, s.tax_amount, s.discount_amount, s.total,
                s.payment_type, s.created_at
@@ -9797,712 +9981,755 @@ function startServer(cfg) {
         ORDER BY s.id DESC
         LIMIT 100
       `;
-      json(res, 200, database.prepare(sql).all(...params));
-      return;
-    }
-    if (path.startsWith("/api/sales/") && method === "GET") {
-      const id = path.split("/")[3];
-      const sale = database.prepare(`
+        json(res, 200, database.prepare(sql).all(...params));
+        return;
+      }
+      if (path.startsWith("/api/sales/") && method === "GET") {
+        const id = path.split("/")[3];
+        const sale = database.prepare(`
         SELECT s.*, c.name AS customer_name, c.phone AS customer_phone
         FROM sales s
         LEFT JOIN customers c ON c.id = s.customer_id
         WHERE s.id = ? OR s.invoice_no = ?
       `).get(id, id);
-      if (!sale) {
-        json(res, 404, { error: "invoice not found" });
+        if (!sale) {
+          json(res, 404, { error: "invoice not found" });
+          return;
+        }
+        const items = database.prepare("SELECT id, product_id, sku, name, unit, quantity, weight, unit_price, line_total, tax_amount FROM sale_items WHERE sale_id = ? ORDER BY id").all(sale.id);
+        const pmts = database.prepare("SELECT id, type, amount, created_at FROM payments WHERE sale_id = ? ORDER BY id").all(sale.id);
+        const pmtStr = pmts.length ? pmts.length === 1 ? pmts[0].type : pmts.map((p) => p.type + ":" + Number(p.amount).toFixed(2)).join(" | ") : sale.payment_type;
+        const receipt = generateReceipt(sale.invoice_no, cfg, items, Number(sale.subtotal || 0), Number(sale.tax_amount || 0), Number(sale.total || 0), pmtStr, Number(sale.discount_amount || 0), String(sale.created_at || "").slice(0, 16), Number(sale.amount_tendered || 0), Number(sale.change_due || 0), Number(sale.round_off || 0));
+        json(res, 200, { sale, items, payments: pmts, receipt });
         return;
       }
-      const items = database.prepare("SELECT id, product_id, sku, name, unit, quantity, weight, unit_price, line_total, tax_amount FROM sale_items WHERE sale_id = ? ORDER BY id").all(sale.id);
-      const pmts = database.prepare("SELECT id, type, amount, created_at FROM payments WHERE sale_id = ? ORDER BY id").all(sale.id);
-      const pmtStr = pmts.length ? pmts.length === 1 ? pmts[0].type : pmts.map((p) => p.type + ":" + Number(p.amount).toFixed(2)).join(" | ") : sale.payment_type;
-      const receipt = generateReceipt(sale.invoice_no, cfg, items, Number(sale.subtotal || 0), Number(sale.tax_amount || 0), Number(sale.total || 0), pmtStr, Number(sale.discount_amount || 0), String(sale.created_at || "").slice(0, 16), Number(sale.amount_tendered || 0), Number(sale.change_due || 0), Number(sale.round_off || 0));
-      json(res, 200, { sale, items, payments: pmts, receipt });
-      return;
-    }
-    if (path === "/api/sales" && method === "POST") {
-      let body = "";
-      req.on("data", (c) => {
-        body += c;
-      });
-      req.on("end", () => {
-        try {
-          const { payments, items, customer_id, discount_type, discount_value, amount_tendered } = JSON.parse(body);
-          if (!items || !items.length) {
-            json(res, 400, { error: "empty cart" });
-            return;
-          }
-          if (!payments || !payments.length) {
-            json(res, 400, { error: "at least one payment required" });
-            return;
-          }
-          const inv = "INV-" + Date.now().toString(36).toUpperCase();
-          let subtotal = 0, tax = 0, total = 0;
-          const lineItems = items.map((it) => {
-            const lt = (it.quantity || 0) * (it.unit_price || 0);
-            const t = cfg.gst_enabled ? lt * (cfg.tax_rate_percent / 100) : 0;
-            subtotal += lt;
-            tax += t;
-            total += lt + t;
-            return { ...it, line_total: lt, tax_amount: t };
-          });
-          let discount = 0;
-          if (discount_type === "percentage" && discount_value) {
-            discount = total * (Number(discount_value) / 100);
-          } else if (discount_type === "fixed" && discount_value) {
-            discount = Number(discount_value);
-          }
-          if (discount > total)
-            discount = total;
-          const rawTotal = Math.max(0, total - discount);
-          total = Math.round(rawTotal);
-          const roundOff = Number((total - rawTotal).toFixed(2));
-          const totalPaid = payments.reduce((s, p) => s + Number(p.amount || 0), 0);
-          const tendered = Math.max(total, Number(amount_tendered || totalPaid || total));
-          const change = Math.max(0, Number((tendered - total).toFixed(2)));
-          const info = database.prepare("INSERT INTO sales (invoice_no, customer_id, subtotal, tax_amount, total, payment_type, amount_tendered, change_due, discount_type, discount_value, discount_amount, round_off) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(inv, customer_id || null, subtotal, tax, total, payments[0].type, tendered, change, discount_type || null, discount_value || null, discount, roundOff);
-          const saleId = info.lastInsertRowid;
-          const insItem = database.prepare("INSERT INTO sale_items (sale_id, product_id, sku, name, unit, quantity, weight, unit_price, line_total, tax_amount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-          const insStock = database.prepare("UPDATE stock SET quantity = quantity - ?, updated_at = datetime('now') WHERE product_id = ?");
-          const insMovement = database.prepare("INSERT INTO stock_movements (product_id, change_qty, reason, reference_id) VALUES (?, ?, ?, ?)");
-          const insCredit = database.prepare("INSERT INTO customer_credit_ledger (customer_id, sale_id, amount, type, note) VALUES (?, ?, ?, ?, ?)");
-          const insPayment = database.prepare("INSERT INTO payments (sale_id, type, amount) VALUES (?, ?, ?)");
-          const tx = database.transaction(() => {
-            lineItems.forEach((it) => {
-              insItem.run(saleId, it.product_id || null, it.sku, it.name, it.unit, it.quantity, it.weight || null, it.unit_price, it.line_total, it.tax_amount);
-              if (it.product_id) {
-                insStock.run(it.quantity, it.product_id);
-                insMovement.run(it.product_id, -it.quantity, "sale", String(saleId));
-              }
-            });
-            payments.forEach((p) => {
-              insPayment.run(saleId, p.type, Number(p.amount));
-            });
-            const creditPayment = payments.find((p) => p.type === "credit");
-            if (creditPayment && customer_id) {
-              const customer = database.prepare("SELECT credit_balance, credit_limit FROM customers WHERE id = ?").get(customer_id);
-              if (customer) {
-                const newBalance = customer.credit_balance + Number(creditPayment.amount);
-                database.prepare("UPDATE customers SET credit_balance = ? WHERE id = ?").run(newBalance, customer_id);
-                insCredit.run(customer_id, saleId, Number(creditPayment.amount), "charge", "Credit sale " + inv);
-              }
-            }
-          });
-          tx();
-          const pmtSummary = payments.length === 1 ? payments[0].type : payments.map((p) => p.type + ":" + Number(p.amount).toFixed(2)).join(" | ");
-          const receipt = generateReceipt(inv, cfg, lineItems, subtotal, tax, total, pmtSummary, discount, undefined, tendered, change, roundOff);
-          json(res, 200, { sale_id: saleId, invoice_no: inv, total, discount, round_off: roundOff, amount_tendered: tendered, change_due: change, receipt, payments });
-        } catch (e) {
-          json(res, 500, { error: e.message });
-        }
-      });
-      return;
-    }
-    if (path === "/api/import/csv" && method === "POST") {
-      apiImportCsv(req, res, database);
-      return;
-    }
-    if (path === "/api/customers" && method === "GET") {
-      const rows = database.prepare("SELECT id, name, phone, address, tax_id, credit_limit, credit_balance, active, created_at FROM customers WHERE active = 1 ORDER BY name").all();
-      json(res, 200, rows);
-      return;
-    }
-    if (path === "/api/customers" && method === "POST") {
-      let body = "";
-      req.on("data", (c) => {
-        body += c;
-      });
-      req.on("end", () => {
-        try {
-          const { name, phone, address, tax_id, credit_limit } = JSON.parse(body);
-          if (!name) {
-            json(res, 400, { error: "name required" });
-            return;
-          }
-          const info = database.prepare("INSERT INTO customers (name, phone, address, tax_id, credit_limit) VALUES (?, ?, ?, ?, ?)").run(name, phone || null, address || null, tax_id || null, credit_limit || 0);
-          const row = database.prepare("SELECT * FROM customers WHERE id = ?").get(info.lastInsertRowid);
-          json(res, 201, row);
-        } catch (e) {
-          json(res, 500, { error: e.message });
-        }
-      });
-      return;
-    }
-    if (path.startsWith("/api/customers/") && method === "GET") {
-      const id = path.split("/")[3];
-      const row = database.prepare("SELECT id, name, phone, address, tax_id, credit_limit, credit_balance, active, created_at FROM customers WHERE id = ?").get(id);
-      if (!row) {
-        json(res, 404, { error: "customer not found" });
-        return;
-      }
-      const sales = database.prepare("SELECT id, invoice_no, total, payment_type, created_at FROM sales WHERE customer_id = ? ORDER BY created_at DESC LIMIT 10").all(id);
-      json(res, 200, { ...row, recent_sales: sales });
-      return;
-    }
-    if (path.startsWith("/api/customers/") && path.endsWith("/credit") && method === "POST") {
-      const id = path.split("/")[3];
-      let body = "";
-      req.on("data", (c) => {
-        body += c;
-      });
-      req.on("end", () => {
-        try {
-          const { amount, type, note } = JSON.parse(body);
-          if (!amount || !type) {
-            json(res, 400, { error: "amount and type required" });
-            return;
-          }
-          const customer = database.prepare("SELECT * FROM customers WHERE id = ?").get(id);
-          if (!customer) {
-            json(res, 404, { error: "customer not found" });
-            return;
-          }
-          let newBalance = customer.credit_balance;
-          if (type === "charge")
-            newBalance += Number(amount);
-          else if (type === "payment")
-            newBalance -= Number(amount);
-          else if (type === "adjustment")
-            newBalance = Number(amount);
-          else {
-            json(res, 400, { error: "invalid type" });
-            return;
-          }
-          const tx = database.transaction(() => {
-            database.prepare("UPDATE customers SET credit_balance = ? WHERE id = ?").run(newBalance, id);
-            database.prepare("INSERT INTO customer_credit_ledger (customer_id, amount, type, note) VALUES (?, ?, ?, ?)").run(id, Number(amount), type, note || null);
-          });
-          tx();
-          const row = database.prepare("SELECT id, name, credit_balance FROM customers WHERE id = ?").get(id);
-          json(res, 200, row);
-        } catch (e) {
-          json(res, 500, { error: e.message });
-        }
-      });
-      return;
-    }
-    if (path === "/api/reports/daily" && method === "GET") {
-      const date = url.searchParams.get("date") || new Date().toISOString().slice(0, 10);
-      const rows = database.prepare("SELECT id, invoice_no, total, payment_type, created_at FROM sales WHERE date(created_at) = ? ORDER BY created_at").all(date);
-      const summary = database.prepare("SELECT COUNT(*) as count, COALESCE(SUM(total), 0) as total_sales FROM sales WHERE date(created_at) = ?").get(date);
-      json(res, 200, { date, sales: rows, summary });
-      return;
-    }
-    if (path === "/api/reports/low-stock" && method === "GET") {
-      const rows = database.prepare("SELECT p.id, p.sku, p.name, u.name AS unit, s.quantity, p.low_stock_threshold FROM products p JOIN stock s ON p.id = s.product_id JOIN units u ON p.unit_id = u.id WHERE p.active = 1 AND s.quantity <= p.low_stock_threshold ORDER BY p.name").all();
-      json(res, 200, rows);
-      return;
-    }
-    if (path === "/api/reports/sales-summary" && method === "GET") {
-      const from = url.searchParams.get("from") || "2000-01-01";
-      const to = url.searchParams.get("to") || "2099-12-31";
-      const rows = database.prepare("SELECT date(created_at) as sale_date, COUNT(*) as count, COALESCE(SUM(total), 0) as total_sales FROM sales WHERE date(created_at) BETWEEN ? AND ? GROUP BY date(created_at) ORDER BY sale_date").all(from, to);
-      json(res, 200, rows);
-      return;
-    }
-    if (path === "/api/stock/adjust" && method === "POST") {
-      let body = "";
-      req.on("data", (c) => {
-        body += c;
-      });
-      req.on("end", () => {
-        try {
-          const { product_id, change_qty, reason, reference_id } = JSON.parse(body);
-          if (!product_id || !change_qty || !reason) {
-            json(res, 400, { error: "product_id, change_qty, and reason required" });
-            return;
-          }
-          const product = database.prepare("SELECT * FROM products WHERE id = ?").get(product_id);
-          if (!product) {
-            json(res, 404, { error: "product not found" });
-            return;
-          }
-          const stock = database.prepare("SELECT * FROM stock WHERE product_id = ?").get(product_id);
-          if (!stock) {
-            database.prepare("INSERT INTO stock (product_id, quantity, updated_at) VALUES (?, 0, datetime('now'))").run(product_id);
-          }
-          const tx = database.transaction(() => {
-            database.prepare("UPDATE stock SET quantity = quantity + ?, updated_at = datetime('now') WHERE product_id = ?").run(Number(change_qty), product_id);
-            database.prepare("INSERT INTO stock_movements (product_id, change_qty, reason, reference_id) VALUES (?, ?, ?, ?)").run(product_id, Number(change_qty), reason, reference_id || null);
-          });
-          tx();
-          const updated = database.prepare("SELECT p.name, u.name AS unit, s.quantity FROM stock s JOIN products p ON s.product_id = p.id JOIN units u ON p.unit_id = u.id WHERE p.id = ?").get(product_id);
-          json(res, 200, { ...updated, change_qty: Number(change_qty), reason });
-        } catch (e) {
-          json(res, 500, { error: e.message });
-        }
-      });
-      return;
-    }
-    if (path.startsWith("/api/products/") && method === "PUT") {
-      const id = path.split("/")[3];
-      let body = "";
-      req.on("data", (c) => {
-        body += c;
-      });
-      req.on("end", () => {
-        try {
-          const { name, category, unit, purchase_price, sale_price, low_stock_threshold, hsn_code, bin_location, icon, active } = JSON.parse(body);
-          const updates = [];
-          const vals = [];
-          if (name !== undefined) {
-            updates.push("name = ?");
-            vals.push(name);
-          }
-          if (category !== undefined) {
-            updates.push("category = ?");
-            vals.push(category);
-          }
-          if (unit !== undefined) {
-            const u = database.prepare("SELECT id FROM units WHERE name = ?").get(unit);
-            if (u) {
-              updates.push("unit_id = ?");
-              vals.push(u.id);
-            }
-          }
-          if (purchase_price !== undefined) {
-            updates.push("purchase_price = ?");
-            vals.push(Number(purchase_price));
-          }
-          if (sale_price !== undefined) {
-            updates.push("sale_price = ?");
-            vals.push(Number(sale_price));
-          }
-          if (low_stock_threshold !== undefined) {
-            updates.push("low_stock_threshold = ?");
-            vals.push(Number(low_stock_threshold));
-          }
-          if (hsn_code !== undefined) {
-            updates.push("hsn_code = ?");
-            vals.push(hsn_code);
-          }
-          if (bin_location !== undefined) {
-            updates.push("bin_location = ?");
-            vals.push(bin_location);
-          }
-          if (icon !== undefined) {
-            updates.push("icon = ?");
-            vals.push(icon || null);
-          }
-          if (active !== undefined) {
-            updates.push("active = ?");
-            vals.push(active ? 1 : 0);
-          }
-          if (updates.length === 0) {
-            json(res, 400, { error: "no fields to update" });
-            return;
-          }
-          vals.push(id);
-          database.prepare("UPDATE products SET " + updates.join(", ") + " WHERE id = ?").run(...vals);
-          const row = database.prepare("SELECT p.id, p.sku, p.name, p.category, u.name AS unit, p.purchase_price, p.sale_price, p.low_stock_threshold, p.hsn_code, p.bin_location, p.icon, p.active FROM products p JOIN units u ON p.unit_id = u.id WHERE p.id = ?").get(id);
-          json(res, 200, row);
-        } catch (e) {
-          json(res, 500, { error: e.message });
-        }
-      });
-      return;
-    }
-    if (path.startsWith("/api/products/") && method === "DELETE") {
-      const id = path.split("/")[3];
-      let body = "";
-      req.on("data", (c) => {
-        body += c;
-      });
-      req.on("end", () => {
-        try {
-          const sales = database.prepare("SELECT COUNT(*) as cnt FROM sale_items WHERE product_id = ?").get(id);
-          if (sales.cnt > 0) {
-            json(res, 400, { error: "Cannot delete product with existing sales. Set active = false instead." });
-            return;
-          }
-          const stock = database.prepare("DELETE FROM stock WHERE product_id = ?").run(id);
-          const result = database.prepare("DELETE FROM products WHERE id = ?").run(id);
-          if (result.changes === 0) {
-            json(res, 404, { error: "Product not found" });
-            return;
-          }
-          json(res, 200, { success: true, message: "Product deleted" });
-        } catch (e) {
-          json(res, 500, { error: e.message });
-        }
-      });
-      return;
-    }
-    if (path.startsWith("/api/customers/") && method === "PUT") {
-      const id = path.split("/")[3];
-      let body = "";
-      req.on("data", (c) => {
-        body += c;
-      });
-      req.on("end", () => {
-        try {
-          const { name, phone, address, tax_id, credit_limit } = JSON.parse(body);
-          const updates = [];
-          const vals = [];
-          if (name !== undefined) {
-            updates.push("name = ?");
-            vals.push(name);
-          }
-          if (phone !== undefined) {
-            updates.push("phone = ?");
-            vals.push(phone);
-          }
-          if (address !== undefined) {
-            updates.push("address = ?");
-            vals.push(address);
-          }
-          if (tax_id !== undefined) {
-            updates.push("tax_id = ?");
-            vals.push(tax_id);
-          }
-          if (credit_limit !== undefined) {
-            updates.push("credit_limit = ?");
-            vals.push(Number(credit_limit));
-          }
-          if (updates.length === 0) {
-            json(res, 400, { error: "no fields to update" });
-            return;
-          }
-          vals.push(id);
-          database.prepare("UPDATE customers SET " + updates.join(", ") + " WHERE id = ?").run(...vals);
-          const row = database.prepare("SELECT id, name, phone, address, tax_id, credit_limit, credit_balance FROM customers WHERE id = ?").get(id);
-          json(res, 200, row);
-        } catch (e) {
-          json(res, 500, { error: e.message });
-        }
-      });
-      return;
-    }
-    if (path.startsWith("/api/sales/") && method === "DELETE") {
-      const id = path.split("/")[3];
-      let body = "";
-      req.on("data", (c) => {
-        body += c;
-      });
-      req.on("end", () => {
-        try {
-          const { pin } = JSON.parse(body || "{}");
-          const pinRow = database.prepare("SELECT value FROM settings WHERE key = 'owner_pin_hash'").get();
-          if (pinRow?.value) {
-            const hashed = createHash("sha256").update("fastbill-pin:" + String(pin || "")).digest("hex");
-            if (hashed !== pinRow.value) {
-              json(res, 403, { error: "Invalid Owner PIN" });
+      if (path === "/api/sales" && method === "POST") {
+        let body = "";
+        req.on("data", (c) => {
+          body += c;
+        });
+        req.on("end", () => {
+          try {
+            const { payments, items, customer_id, discount_type, discount_value, amount_tendered } = JSON.parse(body);
+            if (!items || !items.length) {
+              json(res, 400, { error: "empty cart" });
               return;
             }
+            if (!payments || !payments.length) {
+              json(res, 400, { error: "at least one payment required" });
+              return;
+            }
+            const inv = "INV-" + Date.now().toString(36).toUpperCase();
+            let subtotal = 0, tax = 0, total = 0;
+            const lineItems = items.map((it) => {
+              const lt = (it.quantity || 0) * (it.unit_price || 0);
+              const t = cfg.gst_enabled ? lt * (cfg.tax_rate_percent / 100) : 0;
+              subtotal += lt;
+              tax += t;
+              total += lt + t;
+              return { ...it, line_total: lt, tax_amount: t };
+            });
+            let discount = 0;
+            if (discount_type === "percentage" && discount_value) {
+              discount = total * (Number(discount_value) / 100);
+            } else if (discount_type === "fixed" && discount_value) {
+              discount = Number(discount_value);
+            }
+            if (discount > total)
+              discount = total;
+            const rawTotal = Math.max(0, total - discount);
+            total = Math.round(rawTotal);
+            const roundOff = Number((total - rawTotal).toFixed(2));
+            const totalPaid = payments.reduce((s, p) => s + Number(p.amount || 0), 0);
+            const tendered = Math.max(total, Number(amount_tendered || totalPaid || total));
+            const change = Math.max(0, Number((tendered - total).toFixed(2)));
+            const info = database.prepare("INSERT INTO sales (invoice_no, customer_id, subtotal, tax_amount, total, payment_type, amount_tendered, change_due, discount_type, discount_value, discount_amount, round_off) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(inv, customer_id || null, subtotal, tax, total, payments[0].type, tendered, change, discount_type || null, discount_value || null, discount, roundOff);
+            const saleId = info.lastInsertRowid;
+            const insItem = database.prepare("INSERT INTO sale_items (sale_id, product_id, sku, name, unit, quantity, weight, unit_price, line_total, tax_amount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+            const insStock = database.prepare("UPDATE stock SET quantity = quantity - ?, updated_at = datetime('now') WHERE product_id = ?");
+            const insMovement = database.prepare("INSERT INTO stock_movements (product_id, change_qty, reason, reference_id) VALUES (?, ?, ?, ?)");
+            const insCredit = database.prepare("INSERT INTO customer_credit_ledger (customer_id, sale_id, amount, type, note) VALUES (?, ?, ?, ?, ?)");
+            const insPayment = database.prepare("INSERT INTO payments (sale_id, type, amount) VALUES (?, ?, ?)");
+            const tx = database.transaction(() => {
+              lineItems.forEach((it) => {
+                insItem.run(saleId, it.product_id || null, it.sku, it.name, it.unit, it.quantity, it.weight || null, it.unit_price, it.line_total, it.tax_amount);
+                if (it.product_id) {
+                  insStock.run(it.quantity, it.product_id);
+                  insMovement.run(it.product_id, -it.quantity, "sale", String(saleId));
+                }
+              });
+              payments.forEach((p) => {
+                insPayment.run(saleId, p.type, Number(p.amount));
+              });
+              const creditPayment = payments.find((p) => p.type === "credit");
+              if (creditPayment && customer_id) {
+                const customer = database.prepare("SELECT credit_balance, credit_limit FROM customers WHERE id = ?").get(customer_id);
+                if (customer) {
+                  const newBalance = customer.credit_balance + Number(creditPayment.amount);
+                  database.prepare("UPDATE customers SET credit_balance = ? WHERE id = ?").run(newBalance, customer_id);
+                  insCredit.run(customer_id, saleId, Number(creditPayment.amount), "charge", "Credit sale " + inv);
+                }
+              }
+            });
+            tx();
+            const pmtSummary = payments.length === 1 ? payments[0].type : payments.map((p) => p.type + ":" + Number(p.amount).toFixed(2)).join(" | ");
+            const receipt = generateReceipt(inv, cfg, lineItems, subtotal, tax, total, pmtSummary, discount, undefined, tendered, change, roundOff);
+            json(res, 200, { sale_id: saleId, invoice_no: inv, total, discount, round_off: roundOff, amount_tendered: tendered, change_due: change, receipt, payments });
+          } catch (e) {
+            json(res, 500, { error: e.message });
           }
-          const sale = database.prepare("SELECT * FROM sales WHERE id = ?").get(id);
-          if (!sale) {
-            json(res, 404, { error: "Invoice not found" });
+        });
+        return;
+      }
+      if (path === "/api/import/csv" && method === "POST") {
+        apiImportCsv(req, res, database);
+        return;
+      }
+      if (path === "/api/customers" && method === "GET") {
+        const rows = database.prepare("SELECT id, name, phone, address, tax_id, credit_limit, credit_balance, active, created_at FROM customers WHERE active = 1 ORDER BY name").all();
+        json(res, 200, rows);
+        return;
+      }
+      if (path === "/api/customers" && method === "POST") {
+        let body = "";
+        req.on("data", (c) => {
+          body += c;
+        });
+        req.on("end", () => {
+          try {
+            const { name, phone, address, tax_id, credit_limit } = JSON.parse(body);
+            if (!name) {
+              json(res, 400, { error: "name required" });
+              return;
+            }
+            const info = database.prepare("INSERT INTO customers (name, phone, address, tax_id, credit_limit) VALUES (?, ?, ?, ?, ?)").run(name, phone || null, address || null, tax_id || null, credit_limit || 0);
+            const row = database.prepare("SELECT * FROM customers WHERE id = ?").get(info.lastInsertRowid);
+            json(res, 201, row);
+          } catch (e) {
+            json(res, 500, { error: e.message });
+          }
+        });
+        return;
+      }
+      if (path.startsWith("/api/customers/") && method === "GET") {
+        const id = path.split("/")[3];
+        const row = database.prepare("SELECT id, name, phone, address, tax_id, credit_limit, credit_balance, active, created_at FROM customers WHERE id = ?").get(id);
+        if (!row) {
+          json(res, 404, { error: "customer not found" });
+          return;
+        }
+        const sales = database.prepare("SELECT id, invoice_no, total, payment_type, created_at FROM sales WHERE customer_id = ? ORDER BY created_at DESC LIMIT 10").all(id);
+        json(res, 200, { ...row, recent_sales: sales });
+        return;
+      }
+      if (path.startsWith("/api/customers/") && path.endsWith("/credit") && method === "POST") {
+        const id = path.split("/")[3];
+        let body = "";
+        req.on("data", (c) => {
+          body += c;
+        });
+        req.on("end", () => {
+          try {
+            const { amount, type, note } = JSON.parse(body);
+            if (!amount || !type) {
+              json(res, 400, { error: "amount and type required" });
+              return;
+            }
+            const customer = database.prepare("SELECT * FROM customers WHERE id = ?").get(id);
+            if (!customer) {
+              json(res, 404, { error: "customer not found" });
+              return;
+            }
+            let newBalance = customer.credit_balance;
+            if (type === "charge")
+              newBalance += Number(amount);
+            else if (type === "payment")
+              newBalance -= Number(amount);
+            else if (type === "adjustment")
+              newBalance = Number(amount);
+            else {
+              json(res, 400, { error: "invalid type" });
+              return;
+            }
+            const tx = database.transaction(() => {
+              database.prepare("UPDATE customers SET credit_balance = ? WHERE id = ?").run(newBalance, id);
+              database.prepare("INSERT INTO customer_credit_ledger (customer_id, amount, type, note) VALUES (?, ?, ?, ?)").run(id, Number(amount), type, note || null);
+            });
+            tx();
+            const row = database.prepare("SELECT id, name, credit_balance FROM customers WHERE id = ?").get(id);
+            json(res, 200, row);
+          } catch (e) {
+            json(res, 500, { error: e.message });
+          }
+        });
+        return;
+      }
+      if (path === "/api/reports/daily" && method === "GET") {
+        const date = url.searchParams.get("date") || new Date().toISOString().slice(0, 10);
+        const rows = database.prepare("SELECT id, invoice_no, total, payment_type, created_at FROM sales WHERE date(created_at) = ? ORDER BY created_at").all(date);
+        const summary = database.prepare("SELECT COUNT(*) as count, COALESCE(SUM(total), 0) as total_sales FROM sales WHERE date(created_at) = ?").get(date);
+        json(res, 200, { date, sales: rows, summary });
+        return;
+      }
+      if (path === "/api/reports/low-stock" && method === "GET") {
+        const rows = database.prepare("SELECT p.id, p.sku, p.name, u.name AS unit, s.quantity, p.low_stock_threshold FROM products p JOIN stock s ON p.id = s.product_id JOIN units u ON p.unit_id = u.id WHERE p.active = 1 AND s.quantity <= p.low_stock_threshold ORDER BY p.name").all();
+        json(res, 200, rows);
+        return;
+      }
+      if (path === "/api/reports/sales-summary" && method === "GET") {
+        const from = url.searchParams.get("from") || "2000-01-01";
+        const to = url.searchParams.get("to") || "2099-12-31";
+        const rows = database.prepare("SELECT date(created_at) as sale_date, COUNT(*) as count, COALESCE(SUM(total), 0) as total_sales FROM sales WHERE date(created_at) BETWEEN ? AND ? GROUP BY date(created_at) ORDER BY sale_date").all(from, to);
+        json(res, 200, rows);
+        return;
+      }
+      if (path === "/api/stock/adjust" && method === "POST") {
+        let body = "";
+        req.on("data", (c) => {
+          body += c;
+        });
+        req.on("end", () => {
+          try {
+            const { product_id, change_qty, reason, reference_id } = JSON.parse(body);
+            if (!product_id || !change_qty || !reason) {
+              json(res, 400, { error: "product_id, change_qty, and reason required" });
+              return;
+            }
+            const product = database.prepare("SELECT * FROM products WHERE id = ?").get(product_id);
+            if (!product) {
+              json(res, 404, { error: "product not found" });
+              return;
+            }
+            const stock = database.prepare("SELECT * FROM stock WHERE product_id = ?").get(product_id);
+            if (!stock) {
+              database.prepare("INSERT INTO stock (product_id, quantity, updated_at) VALUES (?, 0, datetime('now'))").run(product_id);
+            }
+            const tx = database.transaction(() => {
+              database.prepare("UPDATE stock SET quantity = quantity + ?, updated_at = datetime('now') WHERE product_id = ?").run(Number(change_qty), product_id);
+              database.prepare("INSERT INTO stock_movements (product_id, change_qty, reason, reference_id) VALUES (?, ?, ?, ?)").run(product_id, Number(change_qty), reason, reference_id || null);
+            });
+            tx();
+            const updated = database.prepare("SELECT p.name, u.name AS unit, s.quantity FROM stock s JOIN products p ON s.product_id = p.id JOIN units u ON p.unit_id = u.id WHERE p.id = ?").get(product_id);
+            json(res, 200, { ...updated, change_qty: Number(change_qty), reason });
+          } catch (e) {
+            json(res, 500, { error: e.message });
+          }
+        });
+        return;
+      }
+      if (path.startsWith("/api/products/") && method === "PUT") {
+        const id = path.split("/")[3];
+        let body = "";
+        req.on("data", (c) => {
+          body += c;
+        });
+        req.on("end", () => {
+          try {
+            const { name, category, unit, purchase_price, sale_price, low_stock_threshold, hsn_code, bin_location, icon, active } = JSON.parse(body);
+            const updates = [];
+            const vals = [];
+            if (name !== undefined) {
+              updates.push("name = ?");
+              vals.push(name);
+            }
+            if (category !== undefined) {
+              updates.push("category = ?");
+              vals.push(category);
+            }
+            if (unit !== undefined) {
+              const u = database.prepare("SELECT id FROM units WHERE name = ?").get(unit);
+              if (u) {
+                updates.push("unit_id = ?");
+                vals.push(u.id);
+              }
+            }
+            if (purchase_price !== undefined) {
+              updates.push("purchase_price = ?");
+              vals.push(Number(purchase_price));
+            }
+            if (sale_price !== undefined) {
+              updates.push("sale_price = ?");
+              vals.push(Number(sale_price));
+            }
+            if (low_stock_threshold !== undefined) {
+              updates.push("low_stock_threshold = ?");
+              vals.push(Number(low_stock_threshold));
+            }
+            if (hsn_code !== undefined) {
+              updates.push("hsn_code = ?");
+              vals.push(hsn_code);
+            }
+            if (bin_location !== undefined) {
+              updates.push("bin_location = ?");
+              vals.push(bin_location);
+            }
+            if (icon !== undefined) {
+              updates.push("icon = ?");
+              vals.push(icon || null);
+            }
+            if (active !== undefined) {
+              updates.push("active = ?");
+              vals.push(active ? 1 : 0);
+            }
+            if (updates.length === 0) {
+              json(res, 400, { error: "no fields to update" });
+              return;
+            }
+            vals.push(id);
+            database.prepare("UPDATE products SET " + updates.join(", ") + " WHERE id = ?").run(...vals);
+            const row = database.prepare("SELECT p.id, p.sku, p.name, p.category, u.name AS unit, p.purchase_price, p.sale_price, p.low_stock_threshold, p.hsn_code, p.bin_location, p.icon, p.active FROM products p JOIN units u ON p.unit_id = u.id WHERE p.id = ?").get(id);
+            json(res, 200, row);
+          } catch (e) {
+            json(res, 500, { error: e.message });
+          }
+        });
+        return;
+      }
+      if (path.startsWith("/api/products/") && method === "DELETE") {
+        const id = path.split("/")[3];
+        let body = "";
+        req.on("data", (c) => {
+          body += c;
+        });
+        req.on("end", () => {
+          try {
+            const sales = database.prepare("SELECT COUNT(*) as cnt FROM sale_items WHERE product_id = ?").get(id);
+            if (sales.cnt > 0) {
+              json(res, 400, { error: "Cannot delete product with existing sales. Set active = false instead." });
+              return;
+            }
+            const stock = database.prepare("DELETE FROM stock WHERE product_id = ?").run(id);
+            const result = database.prepare("DELETE FROM products WHERE id = ?").run(id);
+            if (result.changes === 0) {
+              json(res, 404, { error: "Product not found" });
+              return;
+            }
+            json(res, 200, { success: true, message: "Product deleted" });
+          } catch (e) {
+            json(res, 500, { error: e.message });
+          }
+        });
+        return;
+      }
+      if (path.startsWith("/api/customers/") && method === "PUT") {
+        const id = path.split("/")[3];
+        let body = "";
+        req.on("data", (c) => {
+          body += c;
+        });
+        req.on("end", () => {
+          try {
+            const { name, phone, address, tax_id, credit_limit } = JSON.parse(body);
+            const updates = [];
+            const vals = [];
+            if (name !== undefined) {
+              updates.push("name = ?");
+              vals.push(name);
+            }
+            if (phone !== undefined) {
+              updates.push("phone = ?");
+              vals.push(phone);
+            }
+            if (address !== undefined) {
+              updates.push("address = ?");
+              vals.push(address);
+            }
+            if (tax_id !== undefined) {
+              updates.push("tax_id = ?");
+              vals.push(tax_id);
+            }
+            if (credit_limit !== undefined) {
+              updates.push("credit_limit = ?");
+              vals.push(Number(credit_limit));
+            }
+            if (updates.length === 0) {
+              json(res, 400, { error: "no fields to update" });
+              return;
+            }
+            vals.push(id);
+            database.prepare("UPDATE customers SET " + updates.join(", ") + " WHERE id = ?").run(...vals);
+            const row = database.prepare("SELECT id, name, phone, address, tax_id, credit_limit, credit_balance FROM customers WHERE id = ?").get(id);
+            json(res, 200, row);
+          } catch (e) {
+            json(res, 500, { error: e.message });
+          }
+        });
+        return;
+      }
+      if (path.startsWith("/api/sales/") && method === "DELETE") {
+        const id = path.split("/")[3];
+        let body = "";
+        req.on("data", (c) => {
+          body += c;
+        });
+        req.on("end", () => {
+          try {
+            const { pin } = JSON.parse(body || "{}");
+            const pinRow = database.prepare("SELECT value FROM settings WHERE key = 'owner_pin_hash'").get();
+            if (pinRow?.value) {
+              const hashed = createHash("sha256").update("fastbill-pin:" + String(pin || "")).digest("hex");
+              if (hashed !== pinRow.value) {
+                json(res, 403, { error: "Invalid Owner PIN" });
+                return;
+              }
+            }
+            const sale = database.prepare("SELECT * FROM sales WHERE id = ?").get(id);
+            if (!sale) {
+              json(res, 404, { error: "Invoice not found" });
+              return;
+            }
+            const items = database.prepare("SELECT product_id, quantity FROM sale_items WHERE sale_id = ?").all(sale.id);
+            const pmts = database.prepare("SELECT type, amount FROM payments WHERE sale_id = ?").all(sale.id);
+            const tx = database.transaction(() => {
+              for (const it of items) {
+                if (it.product_id) {
+                  database.prepare("UPDATE stock SET quantity = quantity + ?, updated_at = datetime('now') WHERE product_id = ?").run(Number(it.quantity), it.product_id);
+                  database.prepare("INSERT INTO stock_movements (product_id, change_qty, reason, reference_id) VALUES (?, ?, 'void', ?)").run(it.product_id, Number(it.quantity), String(sale.id));
+                }
+              }
+              if (sale.customer_id) {
+                const creditPaid = pmts.filter((p) => p.type === "credit").reduce((s, p) => s + Number(p.amount || 0), 0);
+                if (creditPaid > 0) {
+                  database.prepare("UPDATE customers SET credit_balance = credit_balance - ? WHERE id = ?").run(creditPaid, sale.customer_id);
+                }
+                database.prepare("DELETE FROM customer_credit_ledger WHERE sale_id = ?").run(sale.id);
+              }
+              database.prepare("DELETE FROM payments WHERE sale_id = ?").run(sale.id);
+              database.prepare("DELETE FROM sales WHERE id = ?").run(sale.id);
+            });
+            tx();
+            json(res, 200, { success: true, message: "Receipt deleted" });
+          } catch (e) {
+            json(res, 500, { error: e.message });
+          }
+        });
+        return;
+      }
+      if (path.startsWith("/api/customers/") && method === "DELETE") {
+        const id = path.split("/")[3];
+        try {
+          const customer = database.prepare("SELECT id, name, credit_balance FROM customers WHERE id = ?").get(id);
+          if (!customer) {
+            json(res, 404, { error: "Customer not found" });
             return;
           }
-          const items = database.prepare("SELECT product_id, quantity FROM sale_items WHERE sale_id = ?").all(sale.id);
-          const pmts = database.prepare("SELECT type, amount FROM payments WHERE sale_id = ?").all(sale.id);
+          const salesRow = database.prepare("SELECT COUNT(*) as cnt FROM sales WHERE customer_id = ?").get(id);
+          if (salesRow.cnt > 0) {
+            json(res, 400, { error: "Cannot delete customer with existing receipts (" + salesRow.cnt + ")." });
+            return;
+          }
+          if (Math.abs(Number(customer.credit_balance || 0)) > 0.005) {
+            json(res, 400, { error: "Clear customer credit balance before deleting." });
+            return;
+          }
           const tx = database.transaction(() => {
-            for (const it of items) {
-              if (it.product_id) {
-                database.prepare("UPDATE stock SET quantity = quantity + ?, updated_at = datetime('now') WHERE product_id = ?").run(Number(it.quantity), it.product_id);
-                database.prepare("INSERT INTO stock_movements (product_id, change_qty, reason, reference_id) VALUES (?, ?, 'void', ?)").run(it.product_id, Number(it.quantity), String(sale.id));
-              }
-            }
-            if (sale.customer_id) {
-              const creditPaid = pmts.filter((p) => p.type === "credit").reduce((s, p) => s + Number(p.amount || 0), 0);
-              if (creditPaid > 0) {
-                database.prepare("UPDATE customers SET credit_balance = credit_balance - ? WHERE id = ?").run(creditPaid, sale.customer_id);
-              }
-              database.prepare("DELETE FROM customer_credit_ledger WHERE sale_id = ?").run(sale.id);
-            }
-            database.prepare("DELETE FROM payments WHERE sale_id = ?").run(sale.id);
-            database.prepare("DELETE FROM sales WHERE id = ?").run(sale.id);
+            database.prepare("DELETE FROM customer_credit_ledger WHERE customer_id = ?").run(id);
+            database.prepare("DELETE FROM customers WHERE id = ?").run(id);
           });
           tx();
-          json(res, 200, { success: true, message: "Receipt deleted" });
+          json(res, 200, { success: true, message: "Customer deleted" });
         } catch (e) {
           json(res, 500, { error: e.message });
         }
-      });
-      return;
-    }
-    if (path.startsWith("/api/customers/") && method === "DELETE") {
-      const id = path.split("/")[3];
-      try {
-        const customer = database.prepare("SELECT id, name, credit_balance FROM customers WHERE id = ?").get(id);
-        if (!customer) {
-          json(res, 404, { error: "Customer not found" });
-          return;
-        }
-        const salesRow = database.prepare("SELECT COUNT(*) as cnt FROM sales WHERE customer_id = ?").get(id);
-        if (salesRow.cnt > 0) {
-          json(res, 400, { error: "Cannot delete customer with existing receipts (" + salesRow.cnt + ")." });
-          return;
-        }
-        if (Math.abs(Number(customer.credit_balance || 0)) > 0.005) {
-          json(res, 400, { error: "Clear customer credit balance before deleting." });
-          return;
-        }
-        const tx = database.transaction(() => {
-          database.prepare("DELETE FROM customer_credit_ledger WHERE customer_id = ?").run(id);
-          database.prepare("DELETE FROM customers WHERE id = ?").run(id);
-        });
-        tx();
-        json(res, 200, { success: true, message: "Customer deleted" });
-      } catch (e) {
-        json(res, 500, { error: e.message });
+        return;
       }
-      return;
-    }
-    if (path === "/api/purchases" && method === "GET") {
-      const search = (url.searchParams.get("search") || "").trim();
-      const date = (url.searchParams.get("date") || "").trim();
-      const where = [];
-      const params = [];
-      if (date) {
-        where.push("date(created_at) = ?");
-        params.push(date);
-      }
-      if (search) {
-        where.push("(purchase_no LIKE ? OR COALESCE(supplier_name, '') LIKE ? OR COALESCE(supplier_invoice_no, '') LIKE ?)");
-        params.push(`%${search}%`, `%${search}%`, `%${search}%`);
-      }
-      const sql = `
+      if (path === "/api/purchases" && method === "GET") {
+        const search = (url.searchParams.get("search") || "").trim();
+        const date = (url.searchParams.get("date") || "").trim();
+        const where = [];
+        const params = [];
+        if (date) {
+          where.push("date(created_at) = ?");
+          params.push(date);
+        }
+        if (search) {
+          where.push("(purchase_no LIKE ? OR COALESCE(supplier_name, '') LIKE ? OR COALESCE(supplier_invoice_no, '') LIKE ?)");
+          params.push(`%${search}%`, `%${search}%`, `%${search}%`);
+        }
+        const sql = `
         SELECT id, purchase_no, supplier_name, supplier_invoice_no, total_cost, notes, created_at
         FROM purchases
         ${where.length ? "WHERE " + where.join(" AND ") : ""}
         ORDER BY id DESC
         LIMIT 100
       `;
-      json(res, 200, database.prepare(sql).all(...params));
-      return;
-    }
-    if (path.startsWith("/api/purchases/") && method === "GET") {
-      const id = path.split("/")[3];
-      const purchase = database.prepare("SELECT * FROM purchases WHERE id = ? OR purchase_no = ?").get(id, id);
-      if (!purchase) {
-        json(res, 404, { error: "Purchase receipt not found" });
+        json(res, 200, database.prepare(sql).all(...params));
         return;
       }
-      const items = database.prepare("SELECT * FROM purchase_items WHERE purchase_id = ? ORDER BY id").all(purchase.id);
-      const receipt = generatePurchaseReceipt(purchase, items, cfg);
-      json(res, 200, { purchase, items, receipt });
-      return;
-    }
-    if (path === "/api/purchases" && method === "POST") {
-      let body = "";
-      req.on("data", (c) => {
-        body += c;
-      });
-      req.on("end", () => {
-        try {
-          const { supplier_name, supplier_invoice_no, notes, items } = JSON.parse(body || "{}");
-          if (!items || !Array.isArray(items) || items.length === 0) {
-            json(res, 400, { error: "at least one item required" });
-            return;
-          }
-          const purchaseNo = "PUR-" + Date.now().toString(36).toUpperCase();
-          const lineItems = [];
-          let totalCost = 0;
-          for (const it of items) {
-            const pid = Number(it.product_id);
-            const qty = Number(it.quantity);
-            if (!pid || isNaN(qty) || qty <= 0) {
-              json(res, 400, { error: "valid product_id and positive quantity required" });
-              return;
-            }
-            const prod = database.prepare("SELECT p.id, p.sku, p.name, p.purchase_price, u.name AS unit FROM products p JOIN units u ON p.unit_id = u.id WHERE p.id = ?").get(pid);
-            if (!prod) {
-              json(res, 404, { error: "product not found: " + pid });
-              return;
-            }
-            const cost = it.unit_cost !== undefined && it.unit_cost !== "" ? Number(it.unit_cost) : Number(prod.purchase_price || 0);
-            const lt = Number((qty * cost).toFixed(2));
-            totalCost += lt;
-            lineItems.push({
-              product_id: prod.id,
-              sku: prod.sku,
-              name: prod.name,
-              unit: prod.unit,
-              quantity: qty,
-              unit_cost: cost,
-              line_total: lt
-            });
-          }
-          let purchaseId = 0;
-          const tx = database.transaction(() => {
-            const info = database.prepare("INSERT INTO purchases (purchase_no, supplier_name, supplier_invoice_no, total_cost, notes) VALUES (?, ?, ?, ?, ?)").run(purchaseNo, supplier_name || null, supplier_invoice_no || null, totalCost, notes || null);
-            purchaseId = info.lastInsertRowid;
-            const insItem = database.prepare("INSERT INTO purchase_items (purchase_id, product_id, sku, name, unit, quantity, unit_cost, line_total) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
-            const insStock = database.prepare("INSERT OR IGNORE INTO stock (product_id, quantity, updated_at) VALUES (?, 0, datetime('now'))");
-            const updStock = database.prepare("UPDATE stock SET quantity = quantity + ?, updated_at = datetime('now') WHERE product_id = ?");
-            const updPrice = database.prepare("UPDATE products SET purchase_price = ? WHERE id = ?");
-            const insMove = database.prepare("INSERT INTO stock_movements (product_id, change_qty, reason, reference_id) VALUES (?, ?, 'purchase', ?)");
-            for (const li of lineItems) {
-              insItem.run(purchaseId, li.product_id, li.sku, li.name, li.unit, li.quantity, li.unit_cost, li.line_total);
-              insStock.run(li.product_id);
-              updStock.run(li.quantity, li.product_id);
-              if (li.unit_cost > 0)
-                updPrice.run(li.unit_cost, li.product_id);
-              insMove.run(li.product_id, li.quantity, purchaseNo);
-            }
-          });
-          tx();
-          const purchase = database.prepare("SELECT * FROM purchases WHERE id = ?").get(purchaseId);
-          const receipt = generatePurchaseReceipt(purchase, lineItems, cfg);
-          json(res, 201, { purchase, items: lineItems, receipt });
-        } catch (e) {
-          json(res, 500, { error: e.message });
+      if (path.startsWith("/api/purchases/") && method === "GET") {
+        const id = path.split("/")[3];
+        const purchase = database.prepare("SELECT * FROM purchases WHERE id = ? OR purchase_no = ?").get(id, id);
+        if (!purchase) {
+          json(res, 404, { error: "Purchase receipt not found" });
+          return;
         }
-      });
-      return;
-    }
-    if (path.startsWith("/api/purchases/") && method === "DELETE") {
-      const id = path.split("/")[3];
-      let body = "";
-      req.on("data", (c) => {
-        body += c;
-      });
-      req.on("end", () => {
-        try {
-          const { pin, force } = JSON.parse(body || "{}");
-          const pinRow = database.prepare("SELECT value FROM settings WHERE key = 'owner_pin_hash'").get();
-          if (pinRow?.value) {
-            const hashed = createHash("sha256").update("fastbill-pin:" + String(pin || "")).digest("hex");
-            if (hashed !== pinRow.value) {
-              json(res, 403, { error: "Invalid Owner PIN" });
+        const items = database.prepare("SELECT * FROM purchase_items WHERE purchase_id = ? ORDER BY id").all(purchase.id);
+        const receipt = generatePurchaseReceipt(purchase, items, cfg);
+        json(res, 200, { purchase, items, receipt });
+        return;
+      }
+      if (path === "/api/purchases" && method === "POST") {
+        let body = "";
+        req.on("data", (c) => {
+          body += c;
+        });
+        req.on("end", () => {
+          try {
+            const { supplier_name, supplier_invoice_no, notes, items } = JSON.parse(body || "{}");
+            if (!items || !Array.isArray(items) || items.length === 0) {
+              json(res, 400, { error: "at least one item required" });
               return;
             }
-          }
-          const purchase = database.prepare("SELECT * FROM purchases WHERE id = ? OR purchase_no = ?").get(id, id);
-          if (!purchase) {
-            json(res, 404, { error: "Purchase receipt not found" });
-            return;
-          }
-          const items = database.prepare("SELECT product_id, name, quantity FROM purchase_items WHERE purchase_id = ?").all(purchase.id);
-          if (!force) {
-            const shortList = [];
+            const purchaseNo = "PUR-" + Date.now().toString(36).toUpperCase();
+            const lineItems = [];
+            let totalCost = 0;
             for (const it of items) {
-              if (!it.product_id)
-                continue;
-              const st = database.prepare("SELECT quantity FROM stock WHERE product_id = ?").get(it.product_id);
-              const cur = Number(st?.quantity || 0);
-              const qty = Number(it.quantity || 0);
-              if (cur - qty < 0) {
-                shortList.push(`${it.name} (have ${cur}, purchase ${qty})`);
+              const pid = Number(it.product_id);
+              const qty = Number(it.quantity);
+              if (!pid || isNaN(qty) || qty <= 0) {
+                json(res, 400, { error: "valid product_id and positive quantity required" });
+                return;
               }
-            }
-            if (shortList.length > 0) {
-              json(res, 409, {
-                requiresForce: true,
-                error: "Stock already sold for: " + shortList.join(", ")
+              const prod = database.prepare("SELECT p.id, p.sku, p.name, p.purchase_price, u.name AS unit FROM products p JOIN units u ON p.unit_id = u.id WHERE p.id = ?").get(pid);
+              if (!prod) {
+                json(res, 404, { error: "product not found: " + pid });
+                return;
+              }
+              const cost = it.unit_cost !== undefined && it.unit_cost !== "" ? Number(it.unit_cost) : Number(prod.purchase_price || 0);
+              const lt = Number((qty * cost).toFixed(2));
+              totalCost += lt;
+              lineItems.push({
+                product_id: prod.id,
+                sku: prod.sku,
+                name: prod.name,
+                unit: prod.unit,
+                quantity: qty,
+                unit_cost: cost,
+                line_total: lt
               });
-              return;
             }
+            let purchaseId = 0;
+            const tx = database.transaction(() => {
+              const info = database.prepare("INSERT INTO purchases (purchase_no, supplier_name, supplier_invoice_no, total_cost, notes) VALUES (?, ?, ?, ?, ?)").run(purchaseNo, supplier_name || null, supplier_invoice_no || null, totalCost, notes || null);
+              purchaseId = info.lastInsertRowid;
+              const insItem = database.prepare("INSERT INTO purchase_items (purchase_id, product_id, sku, name, unit, quantity, unit_cost, line_total) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+              const insStock = database.prepare("INSERT OR IGNORE INTO stock (product_id, quantity, updated_at) VALUES (?, 0, datetime('now'))");
+              const updStock = database.prepare("UPDATE stock SET quantity = quantity + ?, updated_at = datetime('now') WHERE product_id = ?");
+              const updPrice = database.prepare("UPDATE products SET purchase_price = ? WHERE id = ?");
+              const insMove = database.prepare("INSERT INTO stock_movements (product_id, change_qty, reason, reference_id) VALUES (?, ?, 'purchase', ?)");
+              for (const li of lineItems) {
+                insItem.run(purchaseId, li.product_id, li.sku, li.name, li.unit, li.quantity, li.unit_cost, li.line_total);
+                insStock.run(li.product_id);
+                updStock.run(li.quantity, li.product_id);
+                if (li.unit_cost > 0)
+                  updPrice.run(li.unit_cost, li.product_id);
+                insMove.run(li.product_id, li.quantity, purchaseNo);
+              }
+            });
+            tx();
+            const purchase = database.prepare("SELECT * FROM purchases WHERE id = ?").get(purchaseId);
+            const receipt = generatePurchaseReceipt(purchase, lineItems, cfg);
+            json(res, 201, { purchase, items: lineItems, receipt });
+          } catch (e) {
+            json(res, 500, { error: e.message });
           }
-          const tx = database.transaction(() => {
-            for (const it of items) {
-              if (it.product_id) {
-                database.prepare("UPDATE stock SET quantity = MAX(0, quantity - ?), updated_at = datetime('now') WHERE product_id = ?").run(Number(it.quantity), it.product_id);
-                database.prepare("INSERT INTO stock_movements (product_id, change_qty, reason, reference_id) VALUES (?, ?, 'purchase_delete', ?)").run(it.product_id, -Number(it.quantity), purchase.purchase_no);
+        });
+        return;
+      }
+      if (path.startsWith("/api/purchases/") && method === "DELETE") {
+        const id = path.split("/")[3];
+        let body = "";
+        req.on("data", (c) => {
+          body += c;
+        });
+        req.on("end", () => {
+          try {
+            const { pin, force } = JSON.parse(body || "{}");
+            const pinRow = database.prepare("SELECT value FROM settings WHERE key = 'owner_pin_hash'").get();
+            if (pinRow?.value) {
+              const hashed = createHash("sha256").update("fastbill-pin:" + String(pin || "")).digest("hex");
+              if (hashed !== pinRow.value) {
+                json(res, 403, { error: "Invalid Owner PIN" });
+                return;
               }
             }
-            database.prepare("DELETE FROM purchase_items WHERE purchase_id = ?").run(purchase.id);
-            database.prepare("DELETE FROM purchases WHERE id = ?").run(purchase.id);
-          });
-          tx();
-          json(res, 200, { success: true, message: "Purchase receipt deleted" });
-        } catch (e) {
-          json(res, 500, { error: e.message });
-        }
-      });
-      return;
+            const purchase = database.prepare("SELECT * FROM purchases WHERE id = ? OR purchase_no = ?").get(id, id);
+            if (!purchase) {
+              json(res, 404, { error: "Purchase receipt not found" });
+              return;
+            }
+            const items = database.prepare("SELECT product_id, name, quantity FROM purchase_items WHERE purchase_id = ?").all(purchase.id);
+            if (!force) {
+              const shortList = [];
+              for (const it of items) {
+                if (!it.product_id)
+                  continue;
+                const st = database.prepare("SELECT quantity FROM stock WHERE product_id = ?").get(it.product_id);
+                const cur = Number(st?.quantity || 0);
+                const qty = Number(it.quantity || 0);
+                if (cur - qty < 0) {
+                  shortList.push(`${it.name} (have ${cur}, purchase ${qty})`);
+                }
+              }
+              if (shortList.length > 0) {
+                json(res, 409, {
+                  requiresForce: true,
+                  error: "Stock already sold for: " + shortList.join(", ")
+                });
+                return;
+              }
+            }
+            const tx = database.transaction(() => {
+              for (const it of items) {
+                if (it.product_id) {
+                  database.prepare("UPDATE stock SET quantity = MAX(0, quantity - ?), updated_at = datetime('now') WHERE product_id = ?").run(Number(it.quantity), it.product_id);
+                  database.prepare("INSERT INTO stock_movements (product_id, change_qty, reason, reference_id) VALUES (?, ?, 'purchase_delete', ?)").run(it.product_id, -Number(it.quantity), purchase.purchase_no);
+                }
+              }
+              database.prepare("DELETE FROM purchase_items WHERE purchase_id = ?").run(purchase.id);
+              database.prepare("DELETE FROM purchases WHERE id = ?").run(purchase.id);
+            });
+            tx();
+            json(res, 200, { success: true, message: "Purchase receipt deleted" });
+          } catch (e) {
+            json(res, 500, { error: e.message });
+          }
+        });
+        return;
+      }
+      json(res, 404, { error: "not found" });
+    } catch (e) {
+      if (!res.headersSent)
+        json(res, 500, { error: e.message });
+      else
+        res.end();
     }
-    json(res, 404, { error: "not found" });
   });
   server.listen(PORT, () => {
     console.log(`FastBill POS API listening on http://127.0.0.1:${PORT}`);
   });
   return server;
 }
+function getReceiptWidth(cfg) {
+  const w = Math.round(Number(cfg.receipt_width));
+  if (!Number.isFinite(w) || w < 24)
+    return 48;
+  return Math.min(80, w);
+}
+function receiptPad(s, len) {
+  return (s + " ".repeat(len)).slice(0, len);
+}
+function receiptPadRight(s, len) {
+  return s.length >= len ? s.slice(0, len) : " ".repeat(len - s.length) + s;
+}
+function receiptRule(ch, width) {
+  return (ch + " ").repeat(Math.floor(width / 2)).padEnd(width, " ");
+}
+var UNIT_SHORT = {
+  piece: "pcs",
+  gram: "g",
+  liter: "l",
+  meter: "m",
+  packet: "pkt"
+};
+function formatQtyWithUnit(qty, unit, maxLen) {
+  const q = String(qty ?? "");
+  const raw = String(unit || "").trim().toLowerCase();
+  const u = UNIT_SHORT[raw] || raw;
+  if (!u)
+    return q;
+  const spaced = `${q} ${u}`;
+  return spaced.length <= maxLen ? spaced : `${q}${u}`;
+}
 function generatePurchaseReceipt(purchase, items, cfg) {
+  const W = getReceiptWidth(cfg);
+  const costW = W >= 42 ? 10 : 9;
+  const qtyW = W >= 42 ? 10 : 8;
+  const itemW = W - qtyW - costW;
+  const rule = receiptRule("-", W);
   const lines = [];
-  const pad = (s, len) => (s + " ".repeat(len)).slice(0, len);
-  lines.push("=".repeat(32));
-  lines.push(pad(cfg.shop_name, 32));
-  lines.push(pad("PURCHASE / RESTOCK RECEIPT", 32));
-  lines.push("-".repeat(32));
+  lines.push(receiptPad(cfg.shop_name, W));
+  lines.push(receiptPad("PURCHASE / RESTOCK RECEIPT", W));
+  lines.push(rule);
   if (purchase.supplier_name)
-    lines.push(pad("Supplier: " + purchase.supplier_name, 32));
+    lines.push(receiptPad("Supplier: " + purchase.supplier_name, W));
   if (purchase.supplier_invoice_no)
-    lines.push(pad("Ref/Bill: " + purchase.supplier_invoice_no, 32));
-  lines.push(pad("No: " + purchase.purchase_no, 32));
-  lines.push(pad(String(purchase.created_at || new Date().toISOString()).slice(0, 16), 32));
-  lines.push("-".repeat(32));
-  lines.push(pad("Item", 16) + pad("Qty", 7) + pad("Cost", 9));
-  lines.push("-".repeat(32));
+    lines.push(receiptPad("Ref/Bill: " + purchase.supplier_invoice_no, W));
+  lines.push(receiptPad("No: " + purchase.purchase_no, W));
+  lines.push(receiptPad(String(purchase.created_at || new Date().toISOString()).slice(0, 16), W));
+  lines.push(rule);
+  lines.push(receiptPad("Item", itemW) + receiptPadRight("Qty", qtyW - 1) + " " + receiptPadRight("Cost", costW));
+  lines.push(rule);
   for (const it of items) {
-    lines.push(pad(String(it.name || "").slice(0, 15), 16) + pad(String(it.quantity), 7) + pad(Number(it.line_total || 0).toFixed(2), 9));
+    lines.push(receiptPad(String(it.name || "").slice(0, itemW - 1), itemW) + receiptPadRight(formatQtyWithUnit(it.quantity, it.unit, qtyW - 1), qtyW - 1) + " " + receiptPadRight(Number(it.line_total || 0).toFixed(2), costW));
   }
-  lines.push("-".repeat(32));
-  lines.push(pad("Total Cost", 23) + pad(Number(purchase.total_cost || 0).toFixed(2), 9));
+  lines.push(rule);
+  lines.push(receiptPad("Total Cost", W - costW) + receiptPadRight(Number(purchase.total_cost || 0).toFixed(2), costW));
   if (purchase.notes)
-    lines.push(pad("Note: " + purchase.notes, 32));
-  lines.push("=".repeat(32));
+    lines.push(receiptPad("Note: " + purchase.notes, W));
+  lines.push(rule);
   return lines.join(`
 `);
 }
 function generateReceipt(inv, cfg, items, subtotal, tax, total, paymentTypes, discount, dateStr, tendered, changeDue, roundOff) {
+  const W = getReceiptWidth(cfg);
+  const amtW = W >= 42 ? 10 : 8;
+  const qtyW = W >= 42 ? 10 : 8;
+  const itemW = W - qtyW - amtW;
+  const rule = receiptRule("-", W);
   const lines = [];
-  const pad = (s, len) => (s + " ".repeat(len)).slice(0, len);
-  lines.push("=".repeat(32));
-  lines.push(pad(cfg.shop_name, 32));
+  lines.push(receiptPad(cfg.shop_name, W));
   if (cfg.receipt_header) {
     for (const hLine of cfg.receipt_header.split(/\r?\n|\|/)) {
       const trimmed = hLine.trim();
       if (trimmed)
-        lines.push(pad(trimmed, 32));
+        lines.push(receiptPad(trimmed, W));
     }
   }
-  lines.push("-".repeat(32));
-  lines.push(pad("Item", 18) + pad("Qty", 6) + pad("Amt", 8));
-  lines.push("-".repeat(32));
+  lines.push(rule);
+  lines.push(receiptPad("Item", itemW) + receiptPadRight("Qty", qtyW - 1) + " " + receiptPadRight("Amt", amtW));
+  lines.push(rule);
   for (const it of items) {
-    lines.push(pad(it.name.slice(0, 16), 18) + pad(String(it.quantity), 6) + pad(it.line_total.toFixed(2), 8));
+    lines.push(receiptPad(String(it.name || "").slice(0, itemW - 1), itemW) + receiptPadRight(formatQtyWithUnit(it.quantity, it.unit, qtyW - 1), qtyW - 1) + " " + receiptPadRight(Number(it.line_total || 0).toFixed(2), amtW));
     if (it.weight)
-      lines.push(pad("  weight: " + it.weight.toFixed(3), 32));
+      lines.push(receiptPad("  weight: " + Number(it.weight).toFixed(3), W));
   }
-  lines.push("-".repeat(32));
+  lines.push(rule);
   if (tax > 0 || discount > 0 || roundOff && Math.abs(roundOff) > 0.004) {
-    lines.push(pad("Subtotal", 24) + pad(subtotal.toFixed(2), 8));
+    lines.push(receiptPad("Subtotal", W - amtW) + receiptPadRight(subtotal.toFixed(2), amtW));
   }
   if (tax > 0) {
     const rate = subtotal > 0 ? Number((tax / subtotal * 100).toFixed(2)) : cfg.tax_rate_percent;
     const halfRate = Number((rate / 2).toFixed(2));
     const cgst = Number((tax / 2).toFixed(2));
     const sgst = Number((tax - cgst).toFixed(2));
-    lines.push(pad("CGST " + halfRate + "%", 24) + pad(cgst.toFixed(2), 8));
-    lines.push(pad("SGST " + halfRate + "%", 24) + pad(sgst.toFixed(2), 8));
+    lines.push(receiptPad("CGST " + halfRate + "%", W - amtW) + receiptPadRight(cgst.toFixed(2), amtW));
+    lines.push(receiptPad("SGST " + halfRate + "%", W - amtW) + receiptPadRight(sgst.toFixed(2), amtW));
   }
   if (discount > 0) {
-    lines.push(pad("Discount", 24) + pad("-" + discount.toFixed(2), 8));
+    lines.push(receiptPad("Discount", W - amtW) + receiptPadRight("-" + discount.toFixed(2), amtW));
   }
   if (roundOff && Math.abs(roundOff) > 0.004) {
-    lines.push(pad("Round Off", 24) + pad((roundOff > 0 ? "+" : "-") + Math.abs(roundOff).toFixed(2), 8));
+    lines.push(receiptPad("Round Off", W - amtW) + receiptPadRight((roundOff > 0 ? "+" : "-") + Math.abs(roundOff).toFixed(2), amtW));
   }
-  lines.push(pad("Total", 24) + pad(total.toFixed(2), 8));
+  lines.push(receiptPad("Total", W - amtW) + receiptPadRight(total.toFixed(2), amtW));
   if (tendered && tendered > total) {
     const chg = changeDue !== undefined ? changeDue : Math.max(0, tendered - total);
-    lines.push(pad("Cash Given", 24) + pad(tendered.toFixed(2), 8));
-    lines.push(pad("Change", 24) + pad(chg.toFixed(2), 8));
+    lines.push(receiptPad("Cash Given", W - amtW) + receiptPadRight(tendered.toFixed(2), amtW));
+    lines.push(receiptPad("Change", W - amtW) + receiptPadRight(chg.toFixed(2), amtW));
   } else if (paymentTypes.includes("|")) {
     for (const part of paymentTypes.split("|")) {
       const [m, a] = part.trim().split(":");
-      lines.push(pad("Paid (" + (m || "").toUpperCase() + ")", 24) + pad(Number(a || 0).toFixed(2), 8));
+      lines.push(receiptPad("Paid (" + (m || "").toUpperCase() + ")", W - amtW) + receiptPadRight(Number(a || 0).toFixed(2), amtW));
     }
   } else {
-    lines.push(pad("Paid (" + paymentTypes.toUpperCase() + ")", 24) + pad(total.toFixed(2), 8));
+    lines.push(receiptPad("Paid (" + paymentTypes.toUpperCase() + ")", W - amtW) + receiptPadRight(total.toFixed(2), amtW));
   }
-  lines.push("=".repeat(32));
-  lines.push(pad(inv, 32));
-  lines.push(pad(dateStr || new Date().toISOString().slice(0, 16), 32));
-  lines.push(pad(cfg.receipt_footer || "Thank you!", 32));
-  lines.push("=".repeat(32));
+  lines.push(rule);
+  lines.push(receiptPad(inv, W));
+  lines.push(receiptPad(dateStr || new Date().toISOString().slice(0, 16), W));
+  lines.push(receiptPad(cfg.receipt_footer || "Thank you!", W));
+  lines.push(rule);
   return lines.join(`
 `);
 }

@@ -30,16 +30,92 @@ DESKTOP="$HOME/.local/share/applications/fastbill.desktop"
 SKILL_LINK="$HOME/.claude/skills/FastBill"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 
-BUN_BIN="${BUN_BIN:-$(command -v bun 2>/dev/null || true)}"
-[ -n "$BUN_BIN" ] || BUN_BIN="$HOME/.bun/bin/bun"
-export PATH="$(dirname "$BUN_BIN"):$PATH"
+BUN_BIN="${BUN_BIN:-}"
 
 log() { printf '[fastbill] %s\n' "$*"; }
 die() { printf '[fastbill] ERROR: %s\n' "$*" >&2; exit 1; }
 
+has_flag() {
+  local flag="$1"
+  local arg
+  for arg in "${ARGS[@]+"${ARGS[@]}"}"; do
+    [ "$arg" = "$flag" ] && return 0
+  done
+  return 1
+}
+
+resolve_bun() {
+  local candidate=""
+  if [ -n "$BUN_BIN" ]; then
+    if [[ "$BUN_BIN" != */* ]]; then
+      candidate="$(command -v "$BUN_BIN" 2>/dev/null || true)"
+    elif [ -x "$BUN_BIN" ]; then
+      candidate="$BUN_BIN"
+    fi
+  else
+    for candidate in \
+      "$(command -v bun 2>/dev/null || true)" \
+      "$HOME/.bun/bin/bun" \
+      "$HOME/.local/share/mise/shims/bun" \
+      "$HOME/.local/bin/bun" \
+      "/usr/local/bin/bun" \
+      "/usr/bin/bun"; do
+      if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+        break
+      fi
+      candidate=""
+    done
+  fi
+
+  if [ -n "$candidate" ] && [[ "$candidate" == */mise/shims/bun ]] && command -v mise >/dev/null 2>&1; then
+    local real_mise_bun
+    real_mise_bun="$(mise which bun 2>/dev/null || true)"
+    [ -n "$real_mise_bun" ] && [ -x "$real_mise_bun" ] && candidate="$real_mise_bun"
+  fi
+
+  if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+    BUN_BIN="$(cd -- "$(dirname -- "$candidate")" && pwd)/$(basename -- "$candidate")"
+    export PATH="$(dirname "$BUN_BIN"):$PATH"
+    return 0
+  fi
+  return 1
+}
+
 need_bun() {
-  command -v "$BUN_BIN" >/dev/null 2>&1 || [ -x "$BUN_BIN" ] || \
-    die "bun not found at $BUN_BIN — install bun first, or set BUN_BIN"
+  resolve_bun && return 0
+  die "bun not found — install it with 'sudo pacman -S --needed bun' or 'curl -fsSL https://bun.sh/install | bash' (or set BUN_BIN)"
+}
+
+ensure_bun() {
+  resolve_bun && return 0
+
+  if command -v curl >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1; then
+    if has_flag "--yes" || { [ -t 0 ] && prompt_yes "bun is not installed. Install bun to ~/.bun/bin/bun now?"; }; then
+      log "installing bun via https://bun.sh/install"
+      if curl -fsSL https://bun.sh/install | bash; then
+        BUN_BIN=""
+        resolve_bun && return 0
+      fi
+      die "automatic bun installation failed — install manually with 'sudo pacman -S --needed bun' or 'curl -fsSL https://bun.sh/install | bash'"
+    fi
+  fi
+
+  die "bun not found — install it with 'sudo pacman -S --needed bun' or 'curl -fsSL https://bun.sh/install | bash' (or set BUN_BIN)"
+}
+
+init_systemd_env() {
+  if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
+    export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+  fi
+  if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -S "$XDG_RUNTIME_DIR/bus" ]; then
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+  fi
+}
+
+ensure_systemd_user() {
+  init_systemd_env
+  systemctl --user show-environment >/dev/null 2>&1 || \
+    die "systemd --user bus is unreachable — run from a normal login session (not su/root) or ensure XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS are set"
 }
 
 backup() {
@@ -49,24 +125,34 @@ backup() {
   log "backed up $file"
 }
 
-confirm() {
+prompt_yes() {
   local prompt="$1"
-  [[ " ${ARGS[*]} " == *" --yes "* ]] && return 0
   printf '[fastbill] %s [y/N] ' "$prompt"
   local answer
-  read -r answer || true
+  read -r answer || return 1
   case "$answer" in
     y|Y|yes|YES) return 0 ;;
-    *) log "aborted"; exit 0 ;;
+    *) return 1 ;;
   esac
 }
 
+confirm() {
+  local prompt="$1"
+  has_flag "--yes" && return 0
+  if ! prompt_yes "$prompt"; then
+    log "aborted"
+    exit 0
+  fi
+}
+
 build() {
-  need_bun
+  ensure_bun
   [ -f "$TOOLS/FastBillApp.ts" ] || die "source not found: $TOOLS/FastBillApp.ts"
-  if [ ! -d "$TOOLS/node_modules" ]; then
+  if [ ! -d "$TOOLS/node_modules/serialport" ] || [ ! -d "$TOOLS/node_modules/commander" ] || \
+     [ "$TOOLS/package.json" -nt "$TOOLS/node_modules" ] || [ "$TOOLS/bun.lock" -nt "$TOOLS/node_modules" ]; then
     log "installing dependencies"
     (cd "$TOOLS" && "$BUN_BIN" install)
+    touch "$TOOLS/node_modules"
   fi
   log "building bundle"
   (cd "$TOOLS" && "$BUN_BIN" run build)
@@ -109,6 +195,7 @@ scale_unit_multiplier = 1
 printer_path = null
 
 [receipt]
+receipt_width = 48
 receipt_header = ""
 receipt_footer = "Thank you for visiting!"
 
@@ -202,7 +289,7 @@ write_desktop() {
 Name=FastBill POS
 GenericName=Point of Sale Billing
 Comment=Hardware shop billing with weight scale support
-Exec=$BIN pos
+Exec=$BUN_BIN $BIN pos
 Icon=accessories-calculator
 Type=Application
 Categories=Office;Finance;Sales;
@@ -232,6 +319,7 @@ ensure_skill_link() {
 }
 
 wait_health() {
+  command -v curl >/dev/null 2>&1 || die "curl not found — install curl or check http://127.0.0.1:8080/healthz manually"
   local tries=0
   while [ "$tries" -lt 15 ]; do
     if [ "$(systemctl --user is-active "$UNIT" 2>/dev/null)" = "active" ] && \
@@ -242,15 +330,18 @@ wait_health() {
     tries=$((tries + 1))
     sleep 1
   done
+  journalctl --user -u "$UNIT" -n 20 --no-pager >&2 || true
   die "service did not become healthy — check: systemctl --user status $UNIT"
 }
 
 restart_service() {
+  ensure_systemd_user
   systemctl --user daemon-reload
   systemctl --user restart "$UNIT"
 }
 
 verify() {
+  ensure_systemd_user
   systemctl --user daemon-reload
   systemctl --user enable --now "$UNIT" >/dev/null
   systemctl --user enable --now "$BACKUP_TIMER" >/dev/null || true
@@ -275,8 +366,12 @@ cmd_update() {
   write_units
   write_desktop
   ensure_skill_link
-  restart_service
-  verify
+  ensure_systemd_user
+  systemctl --user daemon-reload
+  systemctl --user enable "$UNIT" >/dev/null
+  systemctl --user enable --now "$BACKUP_TIMER" >/dev/null || true
+  systemctl --user restart "$UNIT"
+  wait_health
   log "update complete"
 }
 
@@ -291,7 +386,7 @@ cmd_build() {
 cmd_deploy() {
   [ -f "$TOOLS/dist/FastBillApp.js" ] || die "no bundle at $TOOLS/dist/FastBillApp.js — run '$0 build' first"
   deploy_binary
-  if [[ " ${ARGS[*]} " == *" --no-restart "* ]]; then
+  if has_flag "--no-restart"; then
     log "skipped restart (--no-restart); run '$0 dev' or restart $UNIT manually"
     return 0
   fi
@@ -310,11 +405,12 @@ cmd_dev() {
 
 cmd_remove() {
   confirm "Remove FastBill services, binary and launcher? (database and config are kept)"
-  systemctl --user stop "$KIOSK_UNIT" "$UNIT" 2>/dev/null || true
-  systemctl --user disable "$KIOSK_UNIT" "$UNIT" >/dev/null 2>&1 || true
+  ensure_systemd_user
+  systemctl --user stop "$KIOSK_UNIT" "$UNIT" "$BACKUP_TIMER" "$BACKUP_UNIT" 2>/dev/null || true
+  systemctl --user disable "$KIOSK_UNIT" "$UNIT" "$BACKUP_TIMER" >/dev/null 2>&1 || true
   local archive="$HOME/.local/share/fastbill-removed-$STAMP"
   mkdir -p "$archive/install"
-  for f in "$SYSTEMD_DIR/$UNIT" "$SYSTEMD_DIR/$KIOSK_UNIT" "$DESKTOP" "$BIN"; do
+  for f in "$SYSTEMD_DIR/$UNIT" "$SYSTEMD_DIR/$KIOSK_UNIT" "$SYSTEMD_DIR/$BACKUP_UNIT" "$SYSTEMD_DIR/$BACKUP_TIMER" "$DESKTOP" "$BIN"; do
     if [ -e "$f" ]; then
       mv -- "$f" "$archive/install/$(basename "$f")"
       log "removed $f (saved in archive)"
@@ -326,7 +422,7 @@ cmd_remove() {
   fi
   systemctl --user daemon-reload
 
-  if [[ " ${ARGS[*]} " == *" --purge-data "* ]]; then
+  if has_flag "--purge-data"; then
     confirm "Move database and config out of the way too? (they go to the archive, not deleted)"
     [ -f "$CONFIG" ] && mv -- "$CONFIG" "$archive/config.toml"
     [ -d "$DATA_DIR" ] && mv -- "$DATA_DIR" "$archive/data"
@@ -339,6 +435,8 @@ cmd_remove() {
 }
 
 cmd_backup() {
+  need_bun
+  [ -f "$BIN" ] || die "binary not found at $BIN — run '$0 install' first"
   local dest="${ARGS[1]:-}"
   if [ -n "$dest" ]; then
     "$BUN_BIN" "$BIN" backup "$dest"
@@ -348,12 +446,13 @@ cmd_backup() {
 }
 
 cmd_status() {
+  init_systemd_env
   log "project: $ROOT"
   log "binary:  $BIN $([ -x "$BIN" ] && echo present || echo MISSING)"
   log "config:  $CONFIG $([ -f "$CONFIG" ] && echo present || echo MISSING)"
   log "db:      $DB $([ -f "$DB" ] && echo present || echo MISSING)"
   log "service: $(systemctl --user is-active "$UNIT" 2>/dev/null || echo inactive)"
-  if curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
+  if command -v curl >/dev/null 2>&1 && curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
     log "health:  OK (http://localhost:8080/pos)"
   else
     log "health:  unreachable"

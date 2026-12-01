@@ -12,7 +12,7 @@
  *   bun FastBillApp.ts --help
  */
 
-import { execSync } from "node:child_process";
+import { execSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, platform, arch } from "node:os";
 import { join } from "node:path";
@@ -82,6 +82,7 @@ export interface FastBillConfig {
   scale_baud: number;
   scale_unit_multiplier: number;
   printer_path: string | null;
+  receipt_width: number;
   receipt_header: string;
   receipt_footer: string;
   default_low_stock: number;
@@ -100,6 +101,7 @@ const DEFAULT_CONFIG: FastBillConfig = {
   scale_baud: 9600,
   scale_unit_multiplier: 1,
   printer_path: null,
+  receipt_width: 48,
   receipt_header: "",
   receipt_footer: "Thank you for visiting!",
   default_low_stock: 10,
@@ -151,6 +153,7 @@ function serializeConfig(cfg: FastBillConfig): string {
     `printer_path = ${cfg.printer_path ? `"` + cfg.printer_path + `"` : "null"}`,
     "",
     "[receipt]",
+    `receipt_width = ${cfg.receipt_width}`,
     `receipt_header = "${cfg.receipt_header}"`,
     `receipt_footer = "${cfg.receipt_footer}"`,
     "",
@@ -207,7 +210,7 @@ function ensureSalesDiscountColumns(database: Database.Database) {
   if (!cols.has("round_off")) database.exec("ALTER TABLE sales ADD COLUMN round_off REAL NOT NULL DEFAULT 0");
 }
 
-function ensureProductIconColumn(database: Database.Database) {
+function ensureProductColumns(database: Database.Database) {
   const tableExists = database.prepare(
     "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'products'"
   ).get();
@@ -215,6 +218,8 @@ function ensureProductIconColumn(database: Database.Database) {
   const cols = new Set(
     (database.prepare("PRAGMA table_info(products)").all() as Array<{ name: string }>).map((c) => c.name)
   );
+  if (!cols.has("hsn_code")) database.exec("ALTER TABLE products ADD COLUMN hsn_code TEXT");
+  if (!cols.has("bin_location")) database.exec("ALTER TABLE products ADD COLUMN bin_location TEXT");
   if (!cols.has("icon")) database.exec("ALTER TABLE products ADD COLUMN icon TEXT");
 }
 
@@ -251,7 +256,7 @@ function openDb(): Database.Database {
   db.exec("PRAGMA journal_mode = WAL");
   db.exec("PRAGMA foreign_keys = ON");
   ensureSalesDiscountColumns(db);
-  ensureProductIconColumn(db);
+  ensureProductColumns(db);
   ensurePurchasesTables(db);
   return db;
 }
@@ -296,6 +301,8 @@ CREATE TABLE IF NOT EXISTS products (
   purchase_price REAL NOT NULL DEFAULT 0,
   sale_price REAL NOT NULL DEFAULT 0,
   low_stock_threshold REAL NOT NULL DEFAULT 0,
+  hsn_code TEXT,
+  bin_location TEXT,
   icon TEXT,
   active INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -481,6 +488,62 @@ function cmdConfigSet(key: string, value: string) {
 }
 
 // ---------------------------------------------------------------------------
+// Printer helpers (ESC/POS direct & CUPS raw)
+// ---------------------------------------------------------------------------
+
+function listAvailablePrinters(): Array<{ value: string; label: string }> {
+  const out: Array<{ value: string; label: string }> = [];
+  const seen = new Set<string>();
+  const add = (value: string, label: string) => {
+    if (!value || seen.has(value)) return;
+    seen.add(value);
+    out.push({ value, label });
+  };
+  try {
+    if (existsSync("/dev/usb")) {
+      for (const name of readdirSync("/dev/usb")) {
+        if (name.startsWith("lp")) add(`/dev/usb/${name}`, `/dev/usb/${name}`);
+      }
+    }
+  } catch {}
+  try {
+    const res = spawnSync("lpstat", ["-e"], { encoding: "utf8", timeout: 2000 });
+    if (res.status === 0 && res.stdout) {
+      for (const line of res.stdout.split(/\r?\n/)) {
+        const q = line.trim();
+        if (q) add(q, `CUPS: ${q}`);
+      }
+    }
+  } catch {}
+  add("/dev/usb/lp0", "/dev/usb/lp0");
+  add("/dev/usb/lp1", "/dev/usb/lp1");
+  add("cups:Default", "CUPS Default");
+  return out;
+}
+
+function buildEscPosPayload(text: string): Buffer {
+  const clean = String(text || "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/₹/g, "Rs.")
+    .replace(/[^\x09\x0a\x20-\x7e]/g, " ");
+  return Buffer.from("\x1b\x40" + clean + "\n\n\n\n\n\n\n\x1d\x56\x00", "ascii");
+}
+
+function printEscPosReceipt(text: string, target: string) {
+  const payload = buildEscPosPayload(text);
+  if (target.startsWith("/dev/")) {
+    writeFileSync(target, payload);
+    return;
+  }
+  const args = target === "cups:Default" ? ["-o", "raw"] : ["-d", target, "-o", "raw"];
+  const res = spawnSync("lp", args, { input: payload, encoding: "utf8", timeout: 5000 });
+  if (res.error) throw res.error;
+  if (res.status !== 0) {
+    throw new Error((res.stderr || res.stdout || `lp exited with code ${res.status}`).trim());
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Doctor
 // ---------------------------------------------------------------------------
 
@@ -556,7 +619,13 @@ async function cmdDoctor() {
 
   // Printer path
   if (cfg.printer_path) {
-    check(`printer ${cfg.printer_path}`, existsSync(cfg.printer_path), "exists");
+    if (cfg.printer_path.startsWith("/")) {
+      check(`printer ${cfg.printer_path}`, existsSync(cfg.printer_path), "exists");
+    } else {
+      const printers = listAvailablePrinters().map((p) => p.value);
+      const found = cfg.printer_path === "cups:Default" || printers.includes(cfg.printer_path);
+      check(`printer ${cfg.printer_path}`, found, found ? "CUPS queue available" : "CUPS queue not found");
+    }
   } else {
     check("printer", true, "not configured (PDF fallback)");
   }
@@ -936,7 +1005,7 @@ tbody tr:hover { background: var(--color-bg); }
 <script>
 const ICON_ALERT_JS = ${JSON.stringify(ICON_ALERT)};
 const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-async function api(path, opts={}){const o={method:'GET',headers:{'Content-Type':'application/json'},...opts};if(o.body)o.body=JSON.stringify(o.body);const r=await fetch(path,o);if(!r.ok)throw new Error(await r.text());return r.json();}
+async function api(path, opts={}){const o={method:'GET',headers:{'Content-Type':'application/json'},...opts};if(o.body)o.body=JSON.stringify(o.body);const r=await fetch(path,o);const text=await r.text();if(!r.ok)throw new Error(text||('HTTP '+r.status));return text?JSON.parse(text):null;}
 async function load(){
   const today=new Date().toISOString().slice(0,10);
   const [shop,daily,low,customers]=await Promise.all([
@@ -2009,8 +2078,9 @@ const POS_HTML = htmlPage(`
 .receipt-panel {
   padding: var(--space-3);
   font-family: ui-monospace, monospace;
-  font-size: 0.78rem;
-  white-space: pre-wrap;
+  font-size: 0.74rem;
+  white-space: pre;
+  overflow-x: auto;
   line-height: 1.45;
   color: var(--color-fg);
   max-height: 280px;
@@ -2109,6 +2179,7 @@ const POS_HTML = htmlPage(`
   .device-indicator .dev-text { display: none; }
 }
 @media print {
+  @page { size: 80mm auto; margin: 2mm; }
   body * { visibility: hidden; }
   body:not(.printing-modal) #receipt, body:not(.printing-modal) #receipt * { visibility: visible; }
   body:not(.printing-modal) #receipt { position: absolute; left: 0; top: 0; width: 100%; max-height: none; border: none; }
@@ -2171,7 +2242,7 @@ let discountValue = 0;
 let gstEnabled = false;
 let taxRatePercent = 18;
 let taxName = 'GST';
-let shopSettings = { shop_name: 'FastBill', receipt_header: '', receipt_footer: 'Thank you for visiting!', upi_id: '' };
+let shopSettings = { shop_name: 'FastBill', receipt_header: '', receipt_footer: 'Thank you for visiting!', upi_id: '', receipt_width: 48 };
 
 // ---------- Toast Notifications ----------
 function showToast(message, type = 'info') {
@@ -2278,13 +2349,21 @@ function setDeviceStatus(deviceKey, status, weight) {
 }
 
 document.querySelectorAll('.device-select').forEach(select => {
-  select.addEventListener('change', function() {
+  select.addEventListener('change', async function() {
     const key = this.id.replace('-select', '');
     const state = deviceState[key];
     if (state) {
       state.selectedDevice = this.value === 'none' ? null : (this.value || null);
       state.status = state.selectedDevice ? 'connected' : 'offline';
       updateDeviceIndicator(key);
+      if (key === 'printer') {
+        try {
+          await api('/api/printer', { method: 'POST', body: { printer_path: state.selectedDevice } });
+          showToast(state.selectedDevice ? 'Printer set to ' + state.selectedDevice : 'Printer cleared (browser print)', 'info');
+        } catch (e) {
+          showToast('Failed to save printer: ' + e.message, 'error');
+        }
+      }
     }
     this.style.display = 'none';
   });
@@ -2312,8 +2391,9 @@ async function api(path, { method = 'GET', body } = {}) {
   const opts = { method, headers: { 'Content-Type': 'application/json' } };
   if (body) opts.body = JSON.stringify(body);
   const r = await fetch(path, opts);
-  if (!r.ok) throw new Error((await r.text()) || r.status);
-  return r.json();
+  const text = await r.text();
+  if (!r.ok) throw new Error(text || ('HTTP ' + r.status));
+  return text ? JSON.parse(text) : null;
 }
 
 window.__customers = [];
@@ -2429,6 +2509,12 @@ function openShopSettingsModal(verifiedPin) {
       '<div class="fld"><label for="msShopName">Brand / Shop Name <span class="req">*</span></label><input id="msShopName" value="' + esc(shopSettings.shop_name) + '" placeholder="e.g. Sri Lakshmi Stores" required></div>' +
       '<div class="fld"><label for="msHeader">Print Header (use | for new line)</label><input id="msHeader" value="' + esc(shopSettings.receipt_header) + '" placeholder="e.g. MG Road | Ph: 9876543210 | GSTIN: ..."></div>' +
       '<div class="fld"><label for="msFooter">Print Footer</label><input id="msFooter" value="' + esc(shopSettings.receipt_footer) + '" placeholder="Thank you for visiting!"></div>' +
+      '<div class="fld"><label for="msReceiptWidth">Paper Width (Thermal Printer)</label>' +
+        '<select id="msReceiptWidth">' +
+          '<option value="48"' + (Number(shopSettings.receipt_width) === 48 ? ' selected' : '') + '>80mm (48 columns — Standard)</option>' +
+          '<option value="42"' + (Number(shopSettings.receipt_width) === 42 ? ' selected' : '') + '>80mm (42 columns — Compact)</option>' +
+          '<option value="32"' + (Number(shopSettings.receipt_width) === 32 ? ' selected' : '') + '>58mm (32 columns)</option>' +
+        '</select></div>' +
       '<div class="fld"><label for="msUpiId">Shop UPI ID / VPA (for QR code)</label><input id="msUpiId" value="' + esc(shopSettings.upi_id || '') + '" placeholder="e.g. myshop@okicici"></div>' +
       '<div class="fld"><label for="msNewPin">Change Owner PIN (optional, 4+ chars)</label><input id="msNewPin" type="password" inputmode="numeric" placeholder="Leave blank to keep current PIN"></div>',
     onSubmit: async () => {
@@ -2445,6 +2531,7 @@ function openShopSettingsModal(verifiedPin) {
             shop_name: name,
             receipt_header: $('msHeader').value.trim(),
             receipt_footer: $('msFooter').value.trim(),
+            receipt_width: Number($('msReceiptWidth').value) || 48,
             upi_id: $('msUpiId').value.trim(),
             pin: verifiedPin
           }
@@ -2460,7 +2547,8 @@ function openShopSettingsModal(verifiedPin) {
           shop_name: res.shop_name || name,
           receipt_header: res.receipt_header || '',
           receipt_footer: res.receipt_footer || '',
-          upi_id: res.upi_id || ''
+          upi_id: res.upi_id || '',
+          receipt_width: Number(res.receipt_width) || 48
         };
         const sn = $('shopName');
         if (sn) sn.textContent = shopSettings.shop_name;
@@ -2548,15 +2636,57 @@ async function ensureIconsLoaded() {
   return window.__itemIcons;
 }
 
+async function syncPrinters() {
+  try {
+    const data = await api('/api/printers');
+    const sel = $('printer-select');
+    if (sel && data && Array.isArray(data.devices)) {
+      let opts = '<option value="">-- Select Printer --</option>';
+      data.devices.forEach(d => {
+        opts += '<option value="' + esc(d.value) + '">' + esc(d.label) + '</option>';
+      });
+      if (data.configured && !data.devices.some(d => d.value === data.configured)) {
+        opts += '<option value="' + esc(data.configured) + '">' + esc(data.configured) + '</option>';
+      }
+      opts += '<option value="none">None (Browser Print)</option>';
+      sel.innerHTML = opts;
+      if (data.configured) sel.value = data.configured;
+    }
+    if (data && data.configured) {
+      deviceState.printer.selectedDevice = data.configured;
+      deviceState.printer.status = 'connected';
+      updateDeviceIndicator('printer');
+    }
+  } catch (e) { console.error('load printers failed', e); }
+}
+
+async function printReceiptText(text, isModal) {
+  const target = deviceState.printer.selectedDevice;
+  if (target && text) {
+    try {
+      await api('/api/print', { method: 'POST', body: { text, device: target } });
+      showToast('Sent receipt to ' + target, 'success');
+      return;
+    } catch (e) {
+      showToast('Printer error (' + target + '): ' + e.message, 'error');
+      return;
+    }
+  }
+  if (isModal) document.body.classList.add('printing-modal');
+  window.print();
+  if (isModal) setTimeout(() => document.body.classList.remove('printing-modal'), 500);
+}
+
 async function load() {
-  const [shop, products] = await Promise.all([api('/api/shop'), api('/api/products'), ensureIconsLoaded()]);
+  const [shop, products] = await Promise.all([api('/api/shop'), api('/api/products'), ensureIconsLoaded(), syncPrinters()]);
   if (shop) {
     const sName = shop.shop_name || shop.name || 'FastBill';
     shopSettings = {
       shop_name: sName,
       receipt_header: shop.receipt_header || '',
       receipt_footer: shop.receipt_footer || 'Thank you for visiting!',
-      upi_id: shop.upi_id || ''
+      upi_id: shop.upi_id || '',
+      receipt_width: Number(shop.receipt_width) || 48
     };
     const sn = $('shopName');
     if (sn) sn.textContent = sName;
@@ -3366,7 +3496,7 @@ on('creditBtn', 'onclick', openCreditModal);
 on('discountBtn', 'onclick', applyDiscount);
 on('splitBtn', 'onclick', addPaymentSplit);
 on('clearBtn', 'onclick', clearPayments);
-on('printReceiptBtn', 'onclick', () => window.print());
+on('printReceiptBtn', 'onclick', () => printReceiptText(receiptEl.textContent || '', false));
 on('closeReceiptBtn', 'onclick', () => { receiptWrapEl.style.display = 'none'; });
 
 // ---------- Panels ----------
@@ -3558,9 +3688,7 @@ window.viewPurchaseReceipt = async (purchaseId) => {
       },
       onCancel: () => document.body.classList.remove('printing-modal'),
       onSubmit: async () => {
-        document.body.classList.add('printing-modal');
-        window.print();
-        setTimeout(() => document.body.classList.remove('printing-modal'), 500);
+        await printReceiptText(data.receipt || '', true);
       }
     });
   } catch (e) {
@@ -3713,9 +3841,7 @@ window.viewReceipt = async (saleId) => {
       },
       onCancel: () => document.body.classList.remove('printing-modal'),
       onSubmit: async () => {
-        document.body.classList.add('printing-modal');
-        window.print();
-        setTimeout(() => document.body.classList.remove('printing-modal'), 500);
+        await printReceiptText(data.receipt || '', true);
       }
     });
   } catch (e) {
@@ -4127,6 +4253,7 @@ function startServer(cfg: FastBillConfig) {
     updated_at: Date.now(),
   };
   const server = createServer((req, res) => {
+    try {
     const url = new URL(req.url || "", "http://localhost:" + PORT);
     const path = url.pathname;
     const method = req.method || "GET";
@@ -4245,6 +4372,7 @@ function startServer(cfg: FastBillConfig) {
       json(res, 200, {
         ...(row || { name: cfg.shop_name, currency: cfg.currency }),
         shop_name: cfg.shop_name,
+        receipt_width: getReceiptWidth(cfg),
         receipt_header: cfg.receipt_header,
         receipt_footer: cfg.receipt_footer,
         gst_enabled: cfg.gst_enabled,
@@ -4305,7 +4433,7 @@ function startServer(cfg: FastBillConfig) {
       req.on("data", (c) => { body += c; });
       req.on("end", () => {
         try {
-          const { shop_name, receipt_header, receipt_footer, upi_id, pin } = JSON.parse(body || "{}");
+          const { shop_name, receipt_header, receipt_footer, receipt_width, upi_id, pin } = JSON.parse(body || "{}");
           const pinRow = database.prepare("SELECT value FROM settings WHERE key = 'owner_pin_hash'").get() as any;
           if (pinRow?.value) {
             const hashed = createHash("sha256").update("fastbill-pin:" + String(pin || "")).digest("hex");
@@ -4322,6 +4450,10 @@ function startServer(cfg: FastBillConfig) {
           cfg.shop_name = name;
           if (receipt_header !== undefined) cfg.receipt_header = String(receipt_header).trim();
           if (receipt_footer !== undefined) cfg.receipt_footer = String(receipt_footer).trim();
+          if (receipt_width !== undefined) {
+            const rw = Math.round(Number(receipt_width));
+            if (Number.isFinite(rw) && rw >= 24 && rw <= 80) cfg.receipt_width = rw;
+          }
           saveConfig(cfg);
           database.prepare("UPDATE shop_profile SET name = ? WHERE id = 1").run(name);
           if (upi_id !== undefined) {
@@ -4330,12 +4462,56 @@ function startServer(cfg: FastBillConfig) {
           const savedUpi = (database.prepare("SELECT value FROM settings WHERE key = 'upi_id'").get() as any)?.value || "";
           json(res, 200, {
             shop_name: cfg.shop_name,
+            receipt_width: getReceiptWidth(cfg),
             receipt_header: cfg.receipt_header,
             receipt_footer: cfg.receipt_footer,
             upi_id: savedUpi,
           });
         } catch (e) {
           json(res, 400, { error: (e as Error).message });
+        }
+      });
+      return;
+    }
+    if (path === "/api/printers" && method === "GET") {
+      json(res, 200, { configured: cfg.printer_path, devices: listAvailablePrinters() });
+      return;
+    }
+    if (path === "/api/printer" && method === "POST") {
+      let body = "";
+      req.on("data", (c) => { body += c; });
+      req.on("end", () => {
+        try {
+          const { printer_path } = JSON.parse(body || "{}");
+          const val = printer_path ? String(printer_path).trim() : null;
+          cfg.printer_path = val === "none" ? null : val;
+          saveConfig(cfg);
+          json(res, 200, { printer_path: cfg.printer_path });
+        } catch (e) {
+          json(res, 400, { error: (e as Error).message });
+        }
+      });
+      return;
+    }
+    if (path === "/api/print" && method === "POST") {
+      let body = "";
+      req.on("data", (c) => { body += c; });
+      req.on("end", () => {
+        try {
+          const { text, device } = JSON.parse(body || "{}");
+          const target = (device ? String(device).trim() : "") || cfg.printer_path || "";
+          if (!target || target === "none") {
+            json(res, 400, { error: "no thermal printer configured" });
+            return;
+          }
+          if (!text) {
+            json(res, 400, { error: "receipt text required" });
+            return;
+          }
+          printEscPosReceipt(String(text), target);
+          json(res, 200, { ok: true, target });
+        } catch (e) {
+          json(res, 500, { error: (e as Error).message });
         }
       });
       return;
@@ -5039,6 +5215,10 @@ function startServer(cfg: FastBillConfig) {
     }
 
     json(res, 404, { error: "not found" });
+    } catch (e) {
+      if (!res.headersSent) json(res, 500, { error: (e as Error).message });
+      else res.end();
+    }
   });
 
   server.listen(PORT, () => {
@@ -5047,84 +5227,133 @@ function startServer(cfg: FastBillConfig) {
   return server;
 }
 
+function getReceiptWidth(cfg: FastBillConfig): number {
+  const w = Math.round(Number(cfg.receipt_width));
+  if (!Number.isFinite(w) || w < 24) return 48;
+  return Math.min(80, w);
+}
+
+function receiptPad(s: string, len: number): string {
+  return (s + " ".repeat(len)).slice(0, len);
+}
+
+function receiptPadRight(s: string, len: number): string {
+  return s.length >= len ? s.slice(0, len) : " ".repeat(len - s.length) + s;
+}
+
+function receiptRule(ch: string, width: number): string {
+  return (ch + " ").repeat(Math.floor(width / 2)).padEnd(width, " ");
+}
+
+const UNIT_SHORT: Record<string, string> = {
+  piece: "pcs",
+  gram: "g",
+  liter: "l",
+  meter: "m",
+  packet: "pkt",
+};
+
+function formatQtyWithUnit(qty: unknown, unit: unknown, maxLen: number): string {
+  const q = String(qty ?? "");
+  const raw = String(unit || "").trim().toLowerCase();
+  const u = UNIT_SHORT[raw] || raw;
+  if (!u) return q;
+  const spaced = `${q} ${u}`;
+  return spaced.length <= maxLen ? spaced : `${q}${u}`;
+}
+
 function generatePurchaseReceipt(purchase: any, items: any[], cfg: FastBillConfig): string {
+  const W = getReceiptWidth(cfg);
+  const costW = W >= 42 ? 10 : 9;
+  const qtyW = W >= 42 ? 10 : 8;
+  const itemW = W - qtyW - costW;
+  const rule = receiptRule("-", W);
   const lines: string[] = [];
-  const pad = (s: string, len: number) => (s + " ".repeat(len)).slice(0, len);
-  lines.push("=".repeat(32));
-  lines.push(pad(cfg.shop_name, 32));
-  lines.push(pad("PURCHASE / RESTOCK RECEIPT", 32));
-  lines.push("-".repeat(32));
-  if (purchase.supplier_name) lines.push(pad("Supplier: " + purchase.supplier_name, 32));
-  if (purchase.supplier_invoice_no) lines.push(pad("Ref/Bill: " + purchase.supplier_invoice_no, 32));
-  lines.push(pad("No: " + purchase.purchase_no, 32));
-  lines.push(pad(String(purchase.created_at || new Date().toISOString()).slice(0, 16), 32));
-  lines.push("-".repeat(32));
-  lines.push(pad("Item", 16) + pad("Qty", 7) + pad("Cost", 9));
-  lines.push("-".repeat(32));
+  lines.push(receiptPad(cfg.shop_name, W));
+  lines.push(receiptPad("PURCHASE / RESTOCK RECEIPT", W));
+  lines.push(rule);
+  if (purchase.supplier_name) lines.push(receiptPad("Supplier: " + purchase.supplier_name, W));
+  if (purchase.supplier_invoice_no) lines.push(receiptPad("Ref/Bill: " + purchase.supplier_invoice_no, W));
+  lines.push(receiptPad("No: " + purchase.purchase_no, W));
+  lines.push(receiptPad(String(purchase.created_at || new Date().toISOString()).slice(0, 16), W));
+  lines.push(rule);
+  lines.push(receiptPad("Item", itemW) + receiptPadRight("Qty", qtyW - 1) + " " + receiptPadRight("Cost", costW));
+  lines.push(rule);
   for (const it of items) {
-    lines.push(pad(String(it.name || "").slice(0, 15), 16) + pad(String(it.quantity), 7) + pad(Number(it.line_total || 0).toFixed(2), 9));
+    lines.push(
+      receiptPad(String(it.name || "").slice(0, itemW - 1), itemW) +
+      receiptPadRight(formatQtyWithUnit(it.quantity, it.unit, qtyW - 1), qtyW - 1) + " " +
+      receiptPadRight(Number(it.line_total || 0).toFixed(2), costW)
+    );
   }
-  lines.push("-".repeat(32));
-  lines.push(pad("Total Cost", 23) + pad(Number(purchase.total_cost || 0).toFixed(2), 9));
-  if (purchase.notes) lines.push(pad("Note: " + purchase.notes, 32));
-  lines.push("=".repeat(32));
+  lines.push(rule);
+  lines.push(receiptPad("Total Cost", W - costW) + receiptPadRight(Number(purchase.total_cost || 0).toFixed(2), costW));
+  if (purchase.notes) lines.push(receiptPad("Note: " + purchase.notes, W));
+  lines.push(rule);
   return lines.join("\n");
 }
 
 function generateReceipt(inv: string, cfg: FastBillConfig, items: any[], subtotal: number, tax: number, total: number, paymentTypes: string, discount: number, dateStr?: string, tendered?: number, changeDue?: number, roundOff?: number): string {
+  const W = getReceiptWidth(cfg);
+  const amtW = W >= 42 ? 10 : 8;
+  const qtyW = W >= 42 ? 10 : 8;
+  const itemW = W - qtyW - amtW;
+  const rule = receiptRule("-", W);
   const lines: string[] = [];
-  const pad = (s: string, len: number) => (s + " ".repeat(len)).slice(0, len);
-  lines.push("=".repeat(32));
-  lines.push(pad(cfg.shop_name, 32));
+  lines.push(receiptPad(cfg.shop_name, W));
   if (cfg.receipt_header) {
     for (const hLine of cfg.receipt_header.split(/\r?\n|\|/)) {
       const trimmed = hLine.trim();
-      if (trimmed) lines.push(pad(trimmed, 32));
+      if (trimmed) lines.push(receiptPad(trimmed, W));
     }
   }
-  lines.push("-".repeat(32));
-  lines.push(pad("Item", 18) + pad("Qty", 6) + pad("Amt", 8));
-  lines.push("-".repeat(32));
+  lines.push(rule);
+  lines.push(receiptPad("Item", itemW) + receiptPadRight("Qty", qtyW - 1) + " " + receiptPadRight("Amt", amtW));
+  lines.push(rule);
   for (const it of items) {
-    lines.push(pad(it.name.slice(0, 16), 18) + pad(String(it.quantity), 6) + pad(it.line_total.toFixed(2), 8));
-    if (it.weight) lines.push(pad("  weight: " + it.weight.toFixed(3), 32));
+    lines.push(
+      receiptPad(String(it.name || "").slice(0, itemW - 1), itemW) +
+      receiptPadRight(formatQtyWithUnit(it.quantity, it.unit, qtyW - 1), qtyW - 1) + " " +
+      receiptPadRight(Number(it.line_total || 0).toFixed(2), amtW)
+    );
+    if (it.weight) lines.push(receiptPad("  weight: " + Number(it.weight).toFixed(3), W));
   }
-  lines.push("-".repeat(32));
+  lines.push(rule);
   if (tax > 0 || discount > 0 || (roundOff && Math.abs(roundOff) > 0.004)) {
-    lines.push(pad("Subtotal", 24) + pad(subtotal.toFixed(2), 8));
+    lines.push(receiptPad("Subtotal", W - amtW) + receiptPadRight(subtotal.toFixed(2), amtW));
   }
   if (tax > 0) {
     const rate = subtotal > 0 ? Number(((tax / subtotal) * 100).toFixed(2)) : cfg.tax_rate_percent;
     const halfRate = Number((rate / 2).toFixed(2));
     const cgst = Number((tax / 2).toFixed(2));
     const sgst = Number((tax - cgst).toFixed(2));
-    lines.push(pad("CGST " + halfRate + "%", 24) + pad(cgst.toFixed(2), 8));
-    lines.push(pad("SGST " + halfRate + "%", 24) + pad(sgst.toFixed(2), 8));
+    lines.push(receiptPad("CGST " + halfRate + "%", W - amtW) + receiptPadRight(cgst.toFixed(2), amtW));
+    lines.push(receiptPad("SGST " + halfRate + "%", W - amtW) + receiptPadRight(sgst.toFixed(2), amtW));
   }
   if (discount > 0) {
-    lines.push(pad("Discount", 24) + pad("-" + discount.toFixed(2), 8));
+    lines.push(receiptPad("Discount", W - amtW) + receiptPadRight("-" + discount.toFixed(2), amtW));
   }
   if (roundOff && Math.abs(roundOff) > 0.004) {
-    lines.push(pad("Round Off", 24) + pad((roundOff > 0 ? "+" : "-") + Math.abs(roundOff).toFixed(2), 8));
+    lines.push(receiptPad("Round Off", W - amtW) + receiptPadRight((roundOff > 0 ? "+" : "-") + Math.abs(roundOff).toFixed(2), amtW));
   }
-  lines.push(pad("Total", 24) + pad(total.toFixed(2), 8));
+  lines.push(receiptPad("Total", W - amtW) + receiptPadRight(total.toFixed(2), amtW));
   if (tendered && tendered > total) {
     const chg = changeDue !== undefined ? changeDue : Math.max(0, tendered - total);
-    lines.push(pad("Cash Given", 24) + pad(tendered.toFixed(2), 8));
-    lines.push(pad("Change", 24) + pad(chg.toFixed(2), 8));
+    lines.push(receiptPad("Cash Given", W - amtW) + receiptPadRight(tendered.toFixed(2), amtW));
+    lines.push(receiptPad("Change", W - amtW) + receiptPadRight(chg.toFixed(2), amtW));
   } else if (paymentTypes.includes("|")) {
     for (const part of paymentTypes.split("|")) {
       const [m, a] = part.trim().split(":");
-      lines.push(pad("Paid (" + (m || "").toUpperCase() + ")", 24) + pad(Number(a || 0).toFixed(2), 8));
+      lines.push(receiptPad("Paid (" + (m || "").toUpperCase() + ")", W - amtW) + receiptPadRight(Number(a || 0).toFixed(2), amtW));
     }
   } else {
-    lines.push(pad("Paid (" + paymentTypes.toUpperCase() + ")", 24) + pad(total.toFixed(2), 8));
+    lines.push(receiptPad("Paid (" + paymentTypes.toUpperCase() + ")", W - amtW) + receiptPadRight(total.toFixed(2), amtW));
   }
-  lines.push("=".repeat(32));
-  lines.push(pad(inv, 32));
-  lines.push(pad(dateStr || new Date().toISOString().slice(0, 16), 32));
-  lines.push(pad(cfg.receipt_footer || "Thank you!", 32));
-  lines.push("=".repeat(32));
+  lines.push(rule);
+  lines.push(receiptPad(inv, W));
+  lines.push(receiptPad(dateStr || new Date().toISOString().slice(0, 16), W));
+  lines.push(receiptPad(cfg.receipt_footer || "Thank you!", W));
+  lines.push(rule);
   return lines.join("\n");
 }
 
