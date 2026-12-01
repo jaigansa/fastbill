@@ -93,9 +93,11 @@ Brand and receipt settings are hidden from the public cashier bar and protected 
 - Changes save to `config.toml` immediately without restarting.
 - When GST is active, both the Cart and Printed Receipt automatically split GST into **CGST** and **SGST** (half rate each, e.g., `9%` + `9%` for `18%`).
 
-### Discounts & ₹1 Round-Off
+### Discounts, Sticky Bill Summary & ₹1 Round-Off
+- Use the searchable **Customer** combobox in the right-hand cart panel to attach a customer to any bill.
 - Click **Discount** to apply a **Percentage (%)** or **Fixed (₹)** discount to the bill.
 - All bills automatically **Round Off** to the nearest **₹1** (`< ₹0.50` down, `≥ ₹0.50` up) so Cash totals and change never require paisa coins.
+- The cart keeps **Total / Paid / Due** and the primary action buttons (**Cash**, **Card**, **UPI**, **Credit**, **Cancel**, **Hold**, **Recall**) pinned at the top of the summary panel.
 
 ---
 
@@ -106,7 +108,7 @@ Brand and receipt settings are hidden from the public cashier bar and protected 
 | **Cash** | Opens the **Cash Payment** modal with quick note buttons (`Exact`, `₹100`, `₹200`, `₹500`, `₹1000`, `₹2000`), calculates **Change to Return** live, and prints **Cash Given** & **Change** on the receipt. |
 | **Card** | Completes the sale as a card payment. |
 | **UPI** | Opens the **UPI Payment** modal with an offline-generated SVG QR code (`upi://pay?...`) and pushes the live QR + total to `http://localhost:8080/upi-qrcode` for the customer display. Click **Payment Received** to complete. |
-| **Credit** | Charges the bill to the selected customer's credit ledger (requires selecting a customer first). |
+| **Credit** | Opens the **Credit / Partial Payment** modal (requires a selected customer): charge the full bill to credit, or record a partial Cash/Card/UPI payment now and post the remaining balance to the customer's credit ledger. |
 | **+ Payment Split** | Combine multiple methods on one bill (e.g., part Cash + part UPI + part Credit). |
 
 ---
@@ -114,25 +116,36 @@ Brand and receipt settings are hidden from the public cashier bar and protected 
 ## 6. Customers & Credit Balance Payments
 
 1. **Add Customer**: Click **+ Customer** in the toolbar to add Name, Phone, Address, GSTIN, and Credit Limit.
-2. **Manage & Collect Dues**: Click **Customers** in the toolbar to search customers, check current `Balance` vs. `Limit`, and click **Pay** to record a cash/card credit payment (`POST /api/customers/:id/credit`).
+2. **Customer Actions (`⋮`)**: Click **Customers** in the toolbar to search customers and inspect `Balance` vs. `Limit`. Click the `⋮` actions button on any customer row to open the action popup:
+   - **Record Payment**: Collect a cash/card/UPI credit payment (`POST /api/customers/:id/credit`).
+   - **Edit Customer**: Update customer details and credit limit.
+   - **Delete Customer**: Available when the customer has no linked receipts.
 
 ---
 
-## 7. Products, Stock & Custom Icons
+## 7. Products, Stock, Purchase Bills & Low Stock Alerts
 
-- **Add Product (`+ Product`)**: Enter SKU, Name, Category, Unit (`piece`, `kg`, `gram`, `meter`, `packet`, `box`), Purchase/Sale Price, Low Stock Threshold, HSN Code, Bin Location, Initial Stock, and **Product Icon**.
+- **Add Product (`+ Product`)**: Available inside **Stock** — enter SKU, Name, Category, Unit (`piece`, `kg`, `gram`, `meter`, `packet`, `box`), Purchase/Sale Price, Low Stock Threshold, HSN Code, Bin Location, Initial Stock, and **Product Icon**.
 - **Product Icon Picker**:
   - Click **Choose Icon…** to open the searchable, categorized icon modal (with **Recent** icons and batched loading, loaded from `Tools/items-icons.js` via `/api/icons`).
   - Choose **Auto** to assign an icon automatically by unit (`kg`/`gram` → Scale, `meter` → Ruler, `box`/`packet` → Package, `piece` → Tag).
   - Selected icons appear as a subtle watermark in the top-right corner of each product card.
-- **Stock Management (`Stock`)**: Search inventory, check low-stock warnings, and use the `⋮` menu on any product to **Adjust stock**, **Edit product**, or **Delete product**.
+- **Stock Management (`Stock`)**:
+  - Search inventory, check low-stock warnings, and use the `⋮` menu on any product to **Adjust stock**, **Edit product**, or **Delete product**.
+  - Click **`+ Purchase Bill`** to record a multi-item supplier restock bill (Supplier, Invoice Ref, Qty, Unit Cost) — updates stock, records `purchase` movements, and generates a `PUR-...` receipt.
+- **Dashboard Low Stock Alerts (`/dashboard`)**:
+  - Filter by **`All`**, **`Out of Stock`** (`OUT` badge), or **`Low`** (`LOW` badge) and search by product name/SKU.
+  - Click **`+ Restock`** on any alert row to open the quick Restock modal (Qty, Unit Cost, Supplier, Notes), which increments stock and automatically creates a `PUR-...` purchase receipt.
 
 ---
 
-## 8. Past Invoices & Reprinting Receipts
+## 8. Past Invoices, Purchase Receipts & Reprinting
 
-- **From POS**: Click **Receipts** in the toolbar, search by invoice number / customer name / phone or filter by date, and click **View** → **Print Receipt**.
-- **From Dashboard**: Click any invoice number in **Recent Sales** on `/dashboard` to open and print its receipt.
+- **From POS (`Receipts`)**:
+  - Switch between **`Sales`** and **`Purchases`** tabs.
+  - **Sales**: Search by invoice number / customer name / phone or filter by date, click **View** → **Print Receipt**, or **Delete** (owner PIN-protected; restores product stock and reverses customer credit).
+  - **Purchases**: Browse `PUR-...` purchase and restock receipts by supplier or receipt number, and click **View** → **Print Receipt**.
+- **From Dashboard**: Click any invoice number in **Recent Sales** on `/dashboard` (or open a generated `PUR-...` receipt after restocking) to view and print its receipt.
 
 ---
 

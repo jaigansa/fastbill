@@ -5599,6 +5599,31 @@ function ensureProductIconColumn(database) {
   if (!cols.has("icon"))
     database.exec("ALTER TABLE products ADD COLUMN icon TEXT");
 }
+function ensurePurchasesTables(database) {
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS purchases (
+      id INTEGER PRIMARY KEY,
+      purchase_no TEXT UNIQUE NOT NULL,
+      supplier_name TEXT,
+      supplier_invoice_no TEXT,
+      total_cost REAL NOT NULL DEFAULT 0,
+      notes TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS purchase_items (
+      id INTEGER PRIMARY KEY,
+      purchase_id INTEGER NOT NULL REFERENCES purchases(id) ON DELETE CASCADE,
+      product_id INTEGER REFERENCES products(id),
+      sku TEXT,
+      name TEXT NOT NULL,
+      unit TEXT NOT NULL,
+      quantity REAL NOT NULL,
+      unit_cost REAL NOT NULL DEFAULT 0,
+      line_total REAL NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_purchases_created ON purchases(created_at);
+  `);
+}
 function openDb() {
   if (db)
     return db;
@@ -5608,6 +5633,7 @@ function openDb() {
   db.exec("PRAGMA foreign_keys = ON");
   ensureSalesDiscountColumns(db);
   ensureProductIconColumn(db);
+  ensurePurchasesTables(db);
   return db;
 }
 function closeDb() {
@@ -5738,6 +5764,28 @@ CREATE TABLE IF NOT EXISTS customer_credit_ledger (
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS purchases (
+  id INTEGER PRIMARY KEY,
+  purchase_no TEXT UNIQUE NOT NULL,
+  supplier_name TEXT,
+  supplier_invoice_no TEXT,
+  total_cost REAL NOT NULL DEFAULT 0,
+  notes TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS purchase_items (
+  id INTEGER PRIMARY KEY,
+  purchase_id INTEGER NOT NULL REFERENCES purchases(id) ON DELETE CASCADE,
+  product_id INTEGER REFERENCES products(id),
+  sku TEXT,
+  name TEXT NOT NULL,
+  unit TEXT NOT NULL,
+  quantity REAL NOT NULL,
+  unit_cost REAL NOT NULL DEFAULT 0,
+  line_total REAL NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_sales_created ON sales(created_at);
@@ -6052,7 +6100,60 @@ var DASHBOARD_HTML = htmlPage(`
       <div class="table-wrap" id="recent-sales-wrap">Loading\u2026</div>
     </div>
   </div>
+  <div class="card" id="low-stock-card">
+    <div class="card-header" style="flex-wrap:wrap;gap:10px">
+      <div style="display:flex;align-items:center;gap:8px">
+        <h3>Low Stock Alerts</h3>
+        <span class="badge" id="low-stock-badge">0</span>
+      </div>
+      <div class="low-stock-toolbar">
+        <div class="filter-pills" id="low-stock-filters">
+          <button type="button" class="filter-pill active" data-filter="all">All</button>
+          <button type="button" class="filter-pill" data-filter="out">Out of Stock</button>
+          <button type="button" class="filter-pill" data-filter="low">Low</button>
+        </div>
+        <input id="low-stock-search" class="dash-search" placeholder="Search low stock\u2026" aria-label="Search low stock items">
+      </div>
+    </div>
+    <div class="table-wrap" id="low-stock-wrap">Loading\u2026</div>
+  </div>
 </main>
+<div id="dash-modal-backdrop" class="dash-modal-backdrop" style="display:none">
+  <div class="dash-modal" role="dialog" aria-modal="true" aria-labelledby="dash-modal-title">
+    <div class="card-header">
+      <h3 id="dash-modal-title">Restock Item</h3>
+      <button type="button" class="btn sm secondary" id="dash-modal-close" aria-label="Close">\xD7</button>
+    </div>
+    <form id="dash-modal-form" style="padding:16px;display:flex;flex-direction:column;gap:12px">
+      <div id="dash-modal-sub" style="font-size:0.875rem;color:var(--color-muted-fg)"></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <div style="display:flex;flex-direction:column;gap:4px">
+          <label for="restock-qty" style="font-size:0.72rem;font-weight:700;color:var(--color-muted-fg);text-transform:uppercase">Quantity (+)</label>
+          <input id="restock-qty" type="number" step="any" min="0.001" required style="padding:8px 10px;border:1px solid var(--color-border);border-radius:var(--radius-sm);font-size:0.95rem;min-height:42px">
+        </div>
+        <div style="display:flex;flex-direction:column;gap:4px">
+          <label for="restock-cost" style="font-size:0.72rem;font-weight:700;color:var(--color-muted-fg);text-transform:uppercase">Unit Cost (\u20B9)</label>
+          <input id="restock-cost" type="number" step="0.01" min="0" placeholder="0.00" style="padding:8px 10px;border:1px solid var(--color-border);border-radius:var(--radius-sm);font-size:0.95rem;min-height:42px">
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <div style="display:flex;flex-direction:column;gap:4px">
+          <label for="restock-supplier" style="font-size:0.72rem;font-weight:700;color:var(--color-muted-fg);text-transform:uppercase">Supplier (Optional)</label>
+          <input id="restock-supplier" placeholder="Supplier name" style="padding:8px 10px;border:1px solid var(--color-border);border-radius:var(--radius-sm);font-size:0.95rem;min-height:42px">
+        </div>
+        <div style="display:flex;flex-direction:column;gap:4px">
+          <label for="restock-ref" style="font-size:0.72rem;font-weight:700;color:var(--color-muted-fg);text-transform:uppercase">Bill / Ref #</label>
+          <input id="restock-ref" placeholder="PO / Bill #" style="padding:8px 10px;border:1px solid var(--color-border);border-radius:var(--radius-sm);font-size:0.95rem;min-height:42px">
+        </div>
+      </div>
+      <div id="dash-modal-err" style="display:none;color:var(--color-destructive);font-size:0.85rem;font-weight:600"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px">
+        <button type="button" class="btn sm secondary" id="dash-modal-cancel">Cancel</button>
+        <button type="submit" class="btn sm primary">Add Stock</button>
+      </div>
+    </form>
+  </div>
+</div>
 <style>
 .topbar {
   display: flex;
@@ -6158,6 +6259,20 @@ tbody tr:hover { background: var(--color-bg); }
 .alert svg { width: 18px; height: 18px; flex: none; margin-top: 1px; }
 .alert-warning { background: var(--color-warning-bg); color: var(--color-warning-fg); border: 1px solid #FDE68A; }
 .empty-state { padding: var(--space-6) var(--space-4); text-align: center; color: var(--color-muted-fg); font-size: 0.875rem; }
+.btn.sm { min-height: 32px; padding: 4px 10px; font-size: 0.78rem; }
+.btn.primary { background: var(--color-accent); color: #fff; border-color: var(--color-accent); }
+.btn.primary:hover { background: var(--color-accent-hover); }
+.btn.secondary { background: var(--color-card); color: var(--color-fg); border-color: var(--color-border); }
+.btn.secondary:hover { background: var(--color-muted); }
+.low-stock-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.filter-pills { display: inline-flex; gap: 4px; }
+.filter-pill { padding: 5px 10px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-card); color: var(--color-fg); font-size: 0.78rem; font-weight: 600; cursor: pointer; min-height: 32px; }
+.filter-pill.active { background: var(--color-primary); color: #fff; border-color: var(--color-primary); }
+.dash-search { padding: 5px 10px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); font-size: 0.85rem; min-height: 32px; background: var(--color-card); color: var(--color-fg); }
+.badge.out { background: var(--color-destructive-bg); color: var(--color-destructive); }
+.badge.low { background: var(--color-warning-bg); color: var(--color-warning-fg); }
+.dash-modal-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.5); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 100; }
+.dash-modal { width: 100%; max-width: 400px; background: var(--color-card); border: 1px solid var(--color-border); border-radius: var(--radius-md); overflow: hidden; }
 </style>
 <script>
 const ICON_ALERT_JS = ${JSON.stringify(ICON_ALERT)};
@@ -6193,9 +6308,11 @@ async function load(){
   const alertRow=document.getElementById('alert-row');
   const alertMsg=document.getElementById('alert-msg');
   const badge=document.getElementById('chart-badge');
+  const outCount=lowItems.filter(function(i){return Number(i.quantity||0)<=0;}).length;
+  window.__lowStockItems=lowItems.slice().sort(function(a,b){return Number(a.quantity||0)-Number(b.quantity||0);});
   if(lowItems.length>0){
     alertRow.style.display='block';
-    alertMsg.textContent=lowItems.map(function(i){return i.name+' ('+i.quantity+' '+i.unit+')';}).join(', ');
+    alertMsg.textContent=lowItems.length+(lowItems.length===1?' item needs restock':' items need restock')+(outCount>0?' ('+outCount+' out of stock)':'')+' \u2014 see Low Stock Alerts below.';
     badge.innerHTML=ICON_ALERT_JS+' '+lowItems.length+' low stock';
     badge.style.background='var(--color-warning-bg)';
     badge.style.color='var(--color-warning-fg)';
@@ -6205,6 +6322,7 @@ async function load(){
     badge.style.background='var(--color-accent-soft)';
     badge.style.color='var(--color-success-fg)';
   }
+  renderLowStockTable();
   const chartEl=document.getElementById('sales-chart');
   const salesList=daily.sales||[];
   document.getElementById('recent-count-badge').textContent=salesList.length;
@@ -6225,6 +6343,86 @@ function renderSimpleBarChart(sales){
   html+='</div>';
   return html;
 }
+var lowFilter='all';
+function renderLowStockTable(){
+  var all=window.__lowStockItems||[];
+  var q=(document.getElementById('low-stock-search').value||'').trim().toLowerCase();
+  var list=all.filter(function(i){
+    var qty=Number(i.quantity||0);
+    if(lowFilter==='out'&&qty>0)return false;
+    if(lowFilter==='low'&&qty<=0)return false;
+    if(q&&!((i.name||'').toLowerCase().includes(q)||(i.sku||'').toLowerCase().includes(q)))return false;
+    return true;
+  });
+  var b=document.getElementById('low-stock-badge');
+  b.textContent=list.length;
+  var wrap=document.getElementById('low-stock-wrap');
+  if(list.length===0){
+    wrap.innerHTML='<div class="empty-state">'+(all.length===0?'All items are well stocked.':'No matching low stock items.')+'</div>';
+    return;
+  }
+  wrap.innerHTML='<table><thead><tr><th>Product</th><th>In Stock</th><th>Min</th><th>Status</th><th></th></tr></thead><tbody>'+list.map(function(i){
+    var qty=Number(i.quantity||0);
+    var isOut=qty<=0;
+    return '<tr>'+
+      '<td><strong>'+esc(i.name)+'</strong>'+(i.sku?'<div style="font-size:0.75rem;color:var(--color-muted-fg)">'+esc(i.sku)+'</div>':'')+'</td>'+
+      '<td class="tnum" style="font-weight:700;color:'+(isOut?'var(--color-destructive)':'var(--color-warning-fg)')+'">'+qty+' '+esc(i.unit)+'</td>'+
+      '<td class="tnum">'+Number(i.low_stock_threshold||0)+' '+esc(i.unit)+'</td>'+
+      '<td><span class="badge '+(isOut?'out':'low')+'">'+(isOut?'OUT':'LOW')+'</span></td>'+
+      '<td style="text-align:right"><button type="button" class="btn sm secondary" data-id="'+i.id+'" data-name="'+esc(i.name)+'" data-unit="'+esc(i.unit)+'" data-qty="'+qty+'" onclick="openRestockModal(this.dataset.id,this.dataset.name,this.dataset.unit,this.dataset.qty)">+ Restock</button></td>'+
+    '</tr>';
+  }).join('')+'</tbody></table>';
+}
+document.querySelectorAll('#low-stock-filters .filter-pill').forEach(function(btn){
+  btn.onclick=function(){
+    lowFilter=btn.dataset.filter||'all';
+    document.querySelectorAll('#low-stock-filters .filter-pill').forEach(function(b){b.classList.toggle('active',b===btn);});
+    renderLowStockTable();
+  };
+});
+document.getElementById('low-stock-search').oninput=renderLowStockTable;
+
+var restockPid=null;
+function closeRestockModal(){document.getElementById('dash-modal-backdrop').style.display='none';restockPid=null;}
+window.openRestockModal=function(id,name,unit,qty){
+  restockPid=Number(id);
+  document.getElementById('dash-modal-title').textContent='Restock \u2014 '+name;
+  document.getElementById('dash-modal-sub').textContent='Current stock: '+qty+' '+unit;
+  document.getElementById('restock-qty').value='';
+  document.getElementById('restock-cost').value='';
+  document.getElementById('restock-supplier').value='';
+  document.getElementById('restock-ref').value='';
+  document.getElementById('dash-modal-err').style.display='none';
+  document.getElementById('dash-modal-backdrop').style.display='flex';
+  document.getElementById('restock-qty').focus();
+};
+document.getElementById('dash-modal-close').onclick=closeRestockModal;
+document.getElementById('dash-modal-cancel').onclick=closeRestockModal;
+document.getElementById('dash-modal-backdrop').onclick=function(e){if(e.target===this)closeRestockModal();};
+document.getElementById('dash-modal-form').onsubmit=async function(e){
+  e.preventDefault();
+  var q=parseFloat(document.getElementById('restock-qty').value);
+  var costRaw=document.getElementById('restock-cost').value;
+  var errEl=document.getElementById('dash-modal-err');
+  if(isNaN(q)||q<=0){errEl.textContent='Enter a positive quantity.';errEl.style.display='block';return;}
+  try{
+    var res=await api('/api/purchases',{method:'POST',body:{
+      supplier_name:document.getElementById('restock-supplier').value.trim()||null,
+      supplier_invoice_no:document.getElementById('restock-ref').value.trim()||null,
+      items:[{product_id:restockPid,quantity:q,unit_cost:costRaw!==''?parseFloat(costRaw):undefined}]
+    }});
+    closeRestockModal();
+    await load();
+    var ar=document.getElementById('alert-row');
+    var am=document.getElementById('alert-msg');
+    if(res&&res.purchase&&ar&&am){
+      ar.style.display='block';
+      am.innerHTML='Restocked! Purchase receipt <strong>'+esc(res.purchase.purchase_no)+'</strong> created. <a href="/?purchase='+encodeURIComponent(res.purchase.id)+'" style="color:var(--color-accent);font-weight:700">View / Print Receipt \u2192</a>';
+    }
+  }catch(err){
+    errEl.textContent=err.message;errEl.style.display='block';
+  }
+};
 document.getElementById('backupBtn').onclick=async function(){
   var b=this;b.disabled=true;b.textContent='Backing up\u2026';
   try{
@@ -6461,6 +6659,7 @@ var POS_HTML = htmlPage(`
       <div class="panel-search">
         <input id="sSearch" placeholder="Search products by name, SKU, or category\u2026" aria-label="Search stock">
         <button type="button" class="btn secondary" id="sRefresh">Refresh</button>
+        <button type="button" class="btn secondary" id="newPurchaseBtn">+ Purchase Bill</button>
         <button type="button" class="btn primary" id="addProductBtn">+ Product</button>
       </div>
       <div id="stock-list" class="list-panel"></div>
@@ -6472,8 +6671,12 @@ var POS_HTML = htmlPage(`
         <h3>Past Invoices &amp; Receipts</h3>
         <button type="button" class="btn icon-btn" id="rCloseBtn" aria-label="Close Past Receipts">${ICON_CLOSE}</button>
       </div>
+      <div class="pill-group" id="receiptTabPills" style="max-width:240px;margin-bottom:var(--space-2)">
+        <button type="button" class="pill-btn active" data-tab="sales">Sales</button>
+        <button type="button" class="pill-btn" data-tab="purchases">Purchases</button>
+      </div>
       <div class="panel-search">
-        <input id="rSearch" placeholder="Search invoice #, customer name, or phone\u2026" aria-label="Search invoices">
+        <input id="rSearch" placeholder="Search invoice #, customer, or supplier\u2026" aria-label="Search receipts">
         <input id="rDate" type="date" aria-label="Filter by date" style="min-height:44px;padding:8px;border:1px solid var(--color-border);border-radius:var(--radius-sm);font-size:0.85rem">
         <button type="button" class="btn secondary" id="rRefresh">Refresh</button>
       </div>
@@ -7708,6 +7911,8 @@ async function load() {
   window.__products = products;
   const invParam = new URLSearchParams(location.search).get('invoice');
   if (invParam) window.viewReceipt(invParam);
+  const purParam = new URLSearchParams(location.search).get('purchase');
+  if (purParam) window.viewPurchaseReceipt(purParam);
 }
 
 function cartSubtotal() {
@@ -8568,11 +8773,40 @@ on('toggleReceiptsBtn', 'onclick', () => {
   }
 });
 
+let receiptTab = 'sales';
+document.querySelectorAll('#receiptTabPills .pill-btn').forEach(btn => {
+  btn.onclick = () => {
+    receiptTab = btn.dataset.tab || 'sales';
+    document.querySelectorAll('#receiptTabPills .pill-btn').forEach(b => b.classList.toggle('active', b === btn));
+    loadReceiptsPanel();
+  };
+});
+
 async function loadReceiptsPanel() {
   try {
     const params = new URLSearchParams();
     if (rSearch && rSearch.value.trim()) params.set('search', rSearch.value.trim());
     if (rDate && rDate.value) params.set('date', rDate.value);
+    if (receiptTab === 'purchases') {
+      const purchases = await api('/api/purchases?' + params.toString());
+      if (!purchases || purchases.length === 0) {
+        receiptsList.innerHTML = '<div class="cart-empty">No matching purchase receipts found.</div>';
+        return;
+      }
+      receiptsList.innerHTML = purchases.map(p => {
+        const dt = (p.created_at || '').slice(0, 16);
+        const sup = p.supplier_name ? esc(p.supplier_name) : 'Direct Restock';
+        return '<div class="list-row">' +
+          '<div style="flex:1;min-width:0">' +
+            '<div class="tnum" style="font-weight:700">' + esc(p.purchase_no) + '</div>' +
+            '<div style="font-size:0.78rem;color:var(--color-muted-fg)">' + esc(dt) + ' \xB7 ' + sup + (p.supplier_invoice_no ? ' \xB7 #' + esc(p.supplier_invoice_no) : '') + '</div>' +
+          '</div>' +
+          '<div class="tnum" style="font-weight:700">\u20B9' + Number(p.total_cost || 0).toFixed(2) + '</div>' +
+          '<button type="button" class="btn secondary sm" onclick="viewPurchaseReceipt(' + p.id + ')">View</button>' +
+        '</div>';
+      }).join('');
+      return;
+    }
     const sales = await api('/api/sales?' + params.toString());
     if (!sales || sales.length === 0) {
       receiptsList.innerHTML = '<div class="cart-empty">No matching invoices found.</div>';
@@ -8595,6 +8829,131 @@ async function loadReceiptsPanel() {
     rMsg.style.color = '#DC2626';
   }
 }
+
+window.viewPurchaseReceipt = async (purchaseId) => {
+  try {
+    const data = await api('/api/purchases/' + purchaseId);
+    const p = data.purchase || {};
+    openModal({
+      title: 'Purchase ' + (p.purchase_no || ''),
+      submitLabel: 'Print Receipt',
+      bodyHtml:
+        '<div style="font-size:0.8rem;color:var(--color-muted-fg);display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">' +
+          '<span>Supplier: <strong>' + esc(p.supplier_name || 'Direct Restock') + '</strong></span>' +
+          '<span class="tnum">' + esc((p.created_at || '').slice(0, 16)) + '</span>' +
+        '</div>' +
+        '<pre id="modal-receipt" class="receipt-panel" style="margin:0;border:1px solid var(--color-border);border-radius:var(--radius-sm)">' + esc(data.receipt || '') + '</pre>',
+      onCancel: () => document.body.classList.remove('printing-modal'),
+      onSubmit: async () => {
+        document.body.classList.add('printing-modal');
+        window.print();
+        setTimeout(() => document.body.classList.remove('printing-modal'), 500);
+      }
+    });
+  } catch (e) {
+    showToast('Failed to load purchase receipt: ' + e.message, 'error');
+  }
+};
+
+async function openPurchaseBillModal() {
+  const products = window.__products && window.__products.length ? window.__products : await api('/api/products');
+  const lines = [];
+  openModal({
+    title: 'New Purchase / Restock Bill',
+    submitLabel: 'Save Purchase Receipt',
+    bodyHtml:
+      '<div class="form-grid">' +
+        '<div class="fld"><label for="pbSupplier">Supplier Name</label><input id="pbSupplier" placeholder="e.g. Sri Murugan Traders"></div>' +
+        '<div class="fld"><label for="pbRef">Supplier Bill #</label><input id="pbRef" placeholder="e.g. INV-4421"></div>' +
+      '</div>' +
+      '<div style="display:flex;gap:6px;align-items:flex-end;flex-wrap:wrap">' +
+        '<div class="fld" style="flex:2;min-width:160px"><label for="pbProd">Product</label><select id="pbProd">' +
+          products.map(p => '<option value="' + p.id + '" data-cost="' + Number(p.purchase_price || 0) + '" data-unit="' + esc(p.unit) + '" data-name="' + esc(p.name) + '">' + esc(p.name) + ' (' + esc(p.unit) + ')</option>').join('') +
+        '</select></div>' +
+        '<div class="fld" style="width:82px"><label for="pbQty">Qty</label><input id="pbQty" type="number" step="any" min="0.001" value="1"></div>' +
+        '<div class="fld" style="width:96px"><label for="pbCost">Unit Cost \u20B9</label><input id="pbCost" type="number" step="0.01" min="0" value="' + Number((products[0] && products[0].purchase_price) || 0) + '"></div>' +
+        '<button type="button" class="btn secondary sm" id="pbAddLineBtn" style="min-height:42px">+ Add</button>' +
+      '</div>' +
+      '<div id="pbLines" class="list-panel" style="max-height:170px"></div>' +
+      '<div class="tot-row" style="padding:8px 10px;background:var(--color-bg);border:1px solid var(--color-border);border-radius:6px">' +
+        '<span>Total Purchase Cost</span><strong class="tnum" id="pbTotalCost">\u20B90.00</strong>' +
+      '</div>',
+    onRender: () => {
+      const dlg = $('modal-dialog');
+      if (dlg) dlg.classList.add('wide');
+      const prodSel = $('pbProd');
+      const costInp = $('pbCost');
+      const qtyInp = $('pbQty');
+      const linesEl = $('pbLines');
+      const totalEl = $('pbTotalCost');
+
+      function syncDefaultCost() {
+        const opt = prodSel.options[prodSel.selectedIndex];
+        if (opt) costInp.value = opt.dataset.cost || '0';
+      }
+      prodSel.onchange = syncDefaultCost;
+
+      function renderLines() {
+        if (lines.length === 0) {
+          linesEl.innerHTML = '<div class="cart-empty" style="padding:14px">Add products above to build the purchase bill.</div>';
+          totalEl.textContent = '\u20B90.00';
+          return;
+        }
+        let sum = 0;
+        linesEl.innerHTML = lines.map((l, idx) => {
+          const lt = l.quantity * l.unit_cost;
+          sum += lt;
+          return '<div class="list-row" style="padding:6px 10px">' +
+            '<div style="flex:1;min-width:0"><strong>' + esc(l.name) + '</strong> <span class="tnum" style="font-size:0.8rem;color:var(--color-muted-fg)">' + l.quantity + ' ' + esc(l.unit) + ' \xD7 \u20B9' + l.unit_cost.toFixed(2) + '</span></div>' +
+            '<span class="tnum" style="font-weight:700">\u20B9' + lt.toFixed(2) + '</span>' +
+            '<button type="button" class="btn icon-btn" data-idx="' + idx + '" aria-label="Remove">' + ICON_CLOSE + '</button>' +
+          '</div>';
+        }).join('');
+        totalEl.textContent = '\u20B9' + sum.toFixed(2);
+        linesEl.querySelectorAll('button[data-idx]').forEach(b => {
+          b.onclick = () => { lines.splice(Number(b.dataset.idx), 1); renderLines(); };
+        });
+      }
+
+      $('pbAddLineBtn').onclick = () => {
+        const opt = prodSel.options[prodSel.selectedIndex];
+        if (!opt) return;
+        const pid = Number(opt.value);
+        const qty = parseFloat(qtyInp.value);
+        const cost = parseFloat(costInp.value) || 0;
+        if (isNaN(qty) || qty <= 0) return showModalError('Enter a positive quantity.');
+        clearModalError();
+        lines.push({ product_id: pid, name: opt.dataset.name || opt.textContent, unit: opt.dataset.unit || '', quantity: qty, unit_cost: cost });
+        qtyInp.value = '1';
+        renderLines();
+      };
+      renderLines();
+    },
+    onSubmit: async () => {
+      if (lines.length === 0) return showModalError('Add at least one item to save the purchase bill.');
+      try {
+        const res = await api('/api/purchases', {
+          method: 'POST',
+          body: {
+            supplier_name: $('pbSupplier').value.trim() || null,
+            supplier_invoice_no: $('pbRef').value.trim() || null,
+            items: lines.map(l => ({ product_id: l.product_id, quantity: l.quantity, unit_cost: l.unit_cost }))
+          }
+        });
+        closeModal();
+        loadStockPanel();
+        window.__products = await api('/api/products');
+        renderProducts(window.__products);
+        showToast('Purchase saved: ' + res.purchase.purchase_no, 'success');
+        window.viewPurchaseReceipt(res.purchase.id);
+      } catch (e) {
+        showModalError('Error: ' + e.message);
+      }
+    }
+  });
+}
+
+on('newPurchaseBtn', 'onclick', openPurchaseBillModal);
 
 window.deleteReceipt = (saleId, invoiceNo) => {
   requestOwnerPin((pin) => {
@@ -9838,12 +10197,142 @@ function startServer(cfg) {
       }
       return;
     }
+    if (path === "/api/purchases" && method === "GET") {
+      const search = (url.searchParams.get("search") || "").trim();
+      const date = (url.searchParams.get("date") || "").trim();
+      const where = [];
+      const params = [];
+      if (date) {
+        where.push("date(created_at) = ?");
+        params.push(date);
+      }
+      if (search) {
+        where.push("(purchase_no LIKE ? OR COALESCE(supplier_name, '') LIKE ? OR COALESCE(supplier_invoice_no, '') LIKE ?)");
+        params.push(`%${search}%`, `%${search}%`, `%${search}%`);
+      }
+      const sql = `
+        SELECT id, purchase_no, supplier_name, supplier_invoice_no, total_cost, notes, created_at
+        FROM purchases
+        ${where.length ? "WHERE " + where.join(" AND ") : ""}
+        ORDER BY id DESC
+        LIMIT 100
+      `;
+      json(res, 200, database.prepare(sql).all(...params));
+      return;
+    }
+    if (path.startsWith("/api/purchases/") && method === "GET") {
+      const id = path.split("/")[3];
+      const purchase = database.prepare("SELECT * FROM purchases WHERE id = ? OR purchase_no = ?").get(id, id);
+      if (!purchase) {
+        json(res, 404, { error: "Purchase receipt not found" });
+        return;
+      }
+      const items = database.prepare("SELECT * FROM purchase_items WHERE purchase_id = ? ORDER BY id").all(purchase.id);
+      const receipt = generatePurchaseReceipt(purchase, items, cfg);
+      json(res, 200, { purchase, items, receipt });
+      return;
+    }
+    if (path === "/api/purchases" && method === "POST") {
+      let body = "";
+      req.on("data", (c) => {
+        body += c;
+      });
+      req.on("end", () => {
+        try {
+          const { supplier_name, supplier_invoice_no, notes, items } = JSON.parse(body || "{}");
+          if (!items || !Array.isArray(items) || items.length === 0) {
+            json(res, 400, { error: "at least one item required" });
+            return;
+          }
+          const purchaseNo = "PUR-" + Date.now().toString(36).toUpperCase();
+          const lineItems = [];
+          let totalCost = 0;
+          for (const it of items) {
+            const pid = Number(it.product_id);
+            const qty = Number(it.quantity);
+            if (!pid || isNaN(qty) || qty <= 0) {
+              json(res, 400, { error: "valid product_id and positive quantity required" });
+              return;
+            }
+            const prod = database.prepare("SELECT p.id, p.sku, p.name, p.purchase_price, u.name AS unit FROM products p JOIN units u ON p.unit_id = u.id WHERE p.id = ?").get(pid);
+            if (!prod) {
+              json(res, 404, { error: "product not found: " + pid });
+              return;
+            }
+            const cost = it.unit_cost !== undefined && it.unit_cost !== "" ? Number(it.unit_cost) : Number(prod.purchase_price || 0);
+            const lt = Number((qty * cost).toFixed(2));
+            totalCost += lt;
+            lineItems.push({
+              product_id: prod.id,
+              sku: prod.sku,
+              name: prod.name,
+              unit: prod.unit,
+              quantity: qty,
+              unit_cost: cost,
+              line_total: lt
+            });
+          }
+          let purchaseId = 0;
+          const tx = database.transaction(() => {
+            const info = database.prepare("INSERT INTO purchases (purchase_no, supplier_name, supplier_invoice_no, total_cost, notes) VALUES (?, ?, ?, ?, ?)").run(purchaseNo, supplier_name || null, supplier_invoice_no || null, totalCost, notes || null);
+            purchaseId = info.lastInsertRowid;
+            const insItem = database.prepare("INSERT INTO purchase_items (purchase_id, product_id, sku, name, unit, quantity, unit_cost, line_total) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+            const insStock = database.prepare("INSERT OR IGNORE INTO stock (product_id, quantity, updated_at) VALUES (?, 0, datetime('now'))");
+            const updStock = database.prepare("UPDATE stock SET quantity = quantity + ?, updated_at = datetime('now') WHERE product_id = ?");
+            const updPrice = database.prepare("UPDATE products SET purchase_price = ? WHERE id = ?");
+            const insMove = database.prepare("INSERT INTO stock_movements (product_id, change_qty, reason, reference_id) VALUES (?, ?, 'purchase', ?)");
+            for (const li of lineItems) {
+              insItem.run(purchaseId, li.product_id, li.sku, li.name, li.unit, li.quantity, li.unit_cost, li.line_total);
+              insStock.run(li.product_id);
+              updStock.run(li.quantity, li.product_id);
+              if (li.unit_cost > 0)
+                updPrice.run(li.unit_cost, li.product_id);
+              insMove.run(li.product_id, li.quantity, purchaseNo);
+            }
+          });
+          tx();
+          const purchase = database.prepare("SELECT * FROM purchases WHERE id = ?").get(purchaseId);
+          const receipt = generatePurchaseReceipt(purchase, lineItems, cfg);
+          json(res, 201, { purchase, items: lineItems, receipt });
+        } catch (e) {
+          json(res, 500, { error: e.message });
+        }
+      });
+      return;
+    }
     json(res, 404, { error: "not found" });
   });
   server.listen(PORT, () => {
     console.log(`FastBill POS API listening on http://127.0.0.1:${PORT}`);
   });
   return server;
+}
+function generatePurchaseReceipt(purchase, items, cfg) {
+  const lines = [];
+  const pad = (s, len) => (s + " ".repeat(len)).slice(0, len);
+  lines.push("=".repeat(32));
+  lines.push(pad(cfg.shop_name, 32));
+  lines.push(pad("PURCHASE / RESTOCK RECEIPT", 32));
+  lines.push("-".repeat(32));
+  if (purchase.supplier_name)
+    lines.push(pad("Supplier: " + purchase.supplier_name, 32));
+  if (purchase.supplier_invoice_no)
+    lines.push(pad("Ref/Bill: " + purchase.supplier_invoice_no, 32));
+  lines.push(pad("No: " + purchase.purchase_no, 32));
+  lines.push(pad(String(purchase.created_at || new Date().toISOString()).slice(0, 16), 32));
+  lines.push("-".repeat(32));
+  lines.push(pad("Item", 16) + pad("Qty", 7) + pad("Cost", 9));
+  lines.push("-".repeat(32));
+  for (const it of items) {
+    lines.push(pad(String(it.name || "").slice(0, 15), 16) + pad(String(it.quantity), 7) + pad(Number(it.line_total || 0).toFixed(2), 9));
+  }
+  lines.push("-".repeat(32));
+  lines.push(pad("Total Cost", 23) + pad(Number(purchase.total_cost || 0).toFixed(2), 9));
+  if (purchase.notes)
+    lines.push(pad("Note: " + purchase.notes, 32));
+  lines.push("=".repeat(32));
+  return lines.join(`
+`);
 }
 function generateReceipt(inv, cfg, items, subtotal, tax, total, paymentTypes, discount, dateStr, tendered, changeDue, roundOff) {
   const lines = [];
