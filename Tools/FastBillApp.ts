@@ -25,6 +25,7 @@ const { ReadlineParser } = SerialPort;
 import { Command } from "commander";
 import { ITEM_ICONS } from "./items-icons.js";
 import { generateQrSvg } from "./qr.js";
+import { generateBarcodeSvg } from "./barcode.js";
 const ITEM_ICONS_JSON = JSON.stringify(ITEM_ICONS);
 
 // ---------------------------------------------------------------------------
@@ -210,6 +211,27 @@ function ensureSalesDiscountColumns(database: Database.Database) {
   if (!cols.has("round_off")) database.exec("ALTER TABLE sales ADD COLUMN round_off REAL NOT NULL DEFAULT 0");
 }
 
+function generateEan13(seedId: number): string {
+  const base = "200" + String(Math.max(1, Math.floor(seedId))).padStart(9, "0").slice(-9);
+  let sum = 0;
+  for (let i = 0; i < 12; i++) {
+    sum += Number(base[i]) * (i % 2 === 0 ? 1 : 3);
+  }
+  const check = (10 - (sum % 10)) % 10;
+  return base + String(check);
+}
+
+function nextUniqueBarcode(database: Database.Database, preferredSeed?: number): string {
+  const maxRow = database.prepare("SELECT COALESCE(MAX(id), 0) AS max_id FROM products").get() as { max_id: number };
+  let seed = preferredSeed && preferredSeed > 0 ? preferredSeed : (Number(maxRow?.max_id || 0) + 1);
+  const checkStmt = database.prepare("SELECT 1 FROM products WHERE barcode = ?");
+  for (let tries = 0; tries < 1000; tries++) {
+    const code = generateEan13(seed + tries);
+    if (!checkStmt.get(code)) return code;
+  }
+  return generateEan13(Date.now() % 1000000000);
+}
+
 function ensureProductColumns(database: Database.Database) {
   const tableExists = database.prepare(
     "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'products'"
@@ -221,6 +243,16 @@ function ensureProductColumns(database: Database.Database) {
   if (!cols.has("hsn_code")) database.exec("ALTER TABLE products ADD COLUMN hsn_code TEXT");
   if (!cols.has("bin_location")) database.exec("ALTER TABLE products ADD COLUMN bin_location TEXT");
   if (!cols.has("icon")) database.exec("ALTER TABLE products ADD COLUMN icon TEXT");
+  const addedBarcode = !cols.has("barcode");
+  if (addedBarcode) database.exec("ALTER TABLE products ADD COLUMN barcode TEXT");
+  database.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode) WHERE barcode IS NOT NULL");
+  if (addedBarcode) {
+    const rows = database.prepare("SELECT id FROM products WHERE barcode IS NULL ORDER BY id").all() as Array<{ id: number }>;
+    const upd = database.prepare("UPDATE products SET barcode = ? WHERE id = ?");
+    for (const r of rows) {
+      upd.run(nextUniqueBarcode(database, r.id), r.id);
+    }
+  }
 }
 
 function ensurePurchasesTables(database: Database.Database) {
@@ -249,6 +281,29 @@ function ensurePurchasesTables(database: Database.Database) {
   `);
 }
 
+const DEFAULT_UNITS: ReadonlyArray<readonly [string, string, number]> = [
+  ["piece", "pcs", 0],
+  ["kg", "kg", 1],
+  ["gram", "g", 1],
+  ["liter", "l", 0],
+  ["meter", "m", 0],
+  ["packet", "pkt", 0],
+  ["box", "box", 0],
+];
+
+function ensureDefaultUnits(database: Database.Database) {
+  const tableExists = database.prepare(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'units'"
+  ).get();
+  if (!tableExists) return;
+  const upsertUnit = database.prepare(
+    "INSERT OR IGNORE INTO units (name, symbol, sells_by_weight) VALUES (?, ?, ?)"
+  );
+  for (const [name, symbol, sellsByWeight] of DEFAULT_UNITS) {
+    upsertUnit.run(name, symbol, sellsByWeight);
+  }
+}
+
 function openDb(): Database.Database {
   if (db) return db;
   ensureDirs();
@@ -258,6 +313,7 @@ function openDb(): Database.Database {
   ensureSalesDiscountColumns(db);
   ensureProductColumns(db);
   ensurePurchasesTables(db);
+  ensureDefaultUnits(db);
   return db;
 }
 
@@ -295,6 +351,7 @@ CREATE TABLE IF NOT EXISTS units (
 CREATE TABLE IF NOT EXISTS products (
   id INTEGER PRIMARY KEY,
   sku TEXT UNIQUE,
+  barcode TEXT,
   name TEXT NOT NULL,
   category TEXT,
   unit_id INTEGER NOT NULL REFERENCES units(id),
@@ -416,6 +473,7 @@ CREATE TABLE IF NOT EXISTS purchase_items (
 CREATE INDEX IF NOT EXISTS idx_sales_created ON sales(created_at);
 CREATE INDEX IF NOT EXISTS idx_stock_product ON stock(product_id);
 CREATE INDEX IF NOT EXISTS idx_sale_items_sale ON sale_items(sale_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode) WHERE barcode IS NOT NULL;
 `;
 
 function initDb() {
@@ -423,13 +481,7 @@ function initDb() {
   database.exec(SCHEMA);
 
   // Seed units
-  const upsertUnit = database.prepare(
-    "INSERT OR IGNORE INTO units (name, symbol, sells_by_weight) VALUES (?, ?, ?)"
-  );
-  upsertUnit.run("piece", "pcs", 0);
-  upsertUnit.run("kg", "kg", 1);
-  upsertUnit.run("gram", "g", 1);
-  upsertUnit.run("liter", "l", 0);
+  ensureDefaultUnits(database);
 
   // Seed default tax rate
   const upsertTax = database.prepare(
@@ -1079,7 +1131,7 @@ function renderLowStockTable(){
     var qty=Number(i.quantity||0);
     if(lowFilter==='out'&&qty>0)return false;
     if(lowFilter==='low'&&qty<=0)return false;
-    if(q&&!((i.name||'').toLowerCase().includes(q)||(i.sku||'').toLowerCase().includes(q)))return false;
+    if(q&&!((i.name||'').toLowerCase().includes(q)||(i.sku||'').toLowerCase().includes(q)||(i.barcode||'').toLowerCase().includes(q)))return false;
     return true;
   });
   var b=document.getElementById('low-stock-badge');
@@ -1229,6 +1281,787 @@ setInterval(pollDisplay, 800);
 </script>
 `);
 
+const LABELS_HTML = htmlPage(`
+<style id="lDynamicPageStyle">@page { size: A4 portrait; margin: 0; }</style>
+<header class="topbar no-print">
+  <div class="brand">
+    <h1>FastBill</h1>
+    <span class="tag">Labels</span>
+  </div>
+  <div class="topbar-right">
+    <a href="/dashboard" class="btn ghost">${ICON_CHART} Dashboard</a>
+    <a href="/" class="btn ghost">${ICON_ARROW_LEFT} Back to POS</a>
+    <button type="button" class="btn primary" id="lPrintBtn">${ICON_PRINTER} Print Sheet</button>
+  </div>
+</header>
+
+<main class="labels-wrap">
+  <section class="labels-controls no-print" aria-label="Label sheet configuration and queue">
+    <div class="lcard">
+      <div class="lcard-hdr">
+        <h2>Sheet Layout</h2>
+        <div style="display:flex;gap:6px">
+          <button type="button" class="btn secondary sm" id="lTestBtn">Calibration Grid</button>
+          <button type="button" class="btn secondary sm" id="lClearBtn">Clear Queue</button>
+        </div>
+      </div>
+      <div class="lform-grid">
+        <div class="lfld span-2">
+          <label for="lPreset">Sticker Sheet Preset</label>
+          <select id="lPreset">
+            <option value="a4-3x8">A4 — 3 × 8 (24 stickers · 63.5 × 33.9 mm)</option>
+            <option value="a4-4x10">A4 — 4 × 10 (40 stickers · 48.5 × 25.4 mm)</option>
+            <option value="a4-3x10">A4 — 3 × 10 (30 stickers · 63.5 × 29.6 mm)</option>
+            <option value="a4-2x5">A4 — 2 × 5 (10 stickers · 99.1 × 57 mm)</option>
+            <option value="letter-3x10">Letter — 3 × 10 (30 stickers · 66.7 × 25.4 mm)</option>
+            <option value="custom">Custom Dimensions…</option>
+          </select>
+        </div>
+        <div class="lfld">
+          <label for="lSkip">Skip Slots (Sheet 1)</label>
+          <input id="lSkip" type="number" min="0" max="99" value="0">
+        </div>
+        <div class="lfld">
+          <label for="lPageSize">Paper Size</label>
+          <select id="lPageSize">
+            <option value="a4">A4 (210 × 297 mm)</option>
+            <option value="letter">Letter (215.9 × 279.4 mm)</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="lCustomBox" class="lform-grid" style="margin-top:var(--space-2);display:none">
+        <div class="lfld"><label for="lCols">Columns</label><input id="lCols" type="number" min="1" max="8" value="3"></div>
+        <div class="lfld"><label for="lRows">Rows</label><input id="lRows" type="number" min="1" max="20" value="8"></div>
+        <div class="lfld"><label for="lPadTop">Top Margin (mm)</label><input id="lPadTop" type="number" step="0.5" min="0" max="40" value="12"></div>
+        <div class="lfld"><label for="lPadBottom">Bottom Margin (mm)</label><input id="lPadBottom" type="number" step="0.5" min="0" max="40" value="12"></div>
+        <div class="lfld"><label for="lPadX">Side Margin (mm)</label><input id="lPadX" type="number" step="0.5" min="0" max="40" value="7"></div>
+        <div class="lfld"><label for="lGapX">Col Gap (mm)</label><input id="lGapX" type="number" step="0.5" min="0" max="20" value="2.5"></div>
+        <div class="lfld"><label for="lGapY">Row Gap (mm)</label><input id="lGapY" type="number" step="0.5" min="0" max="20" value="2"></div>
+      </div>
+
+      <div class="lchecks">
+        <label class="lcheck"><input type="checkbox" id="lPrintBorders"> Print cut-guide borders</label>
+      </div>
+      <p class="lhint">In the print dialog, choose <strong>Scale: 100% (Actual size)</strong> and <strong>Margins: None</strong>.</p>
+    </div>
+
+    <div class="lcard">
+      <div class="lcard-hdr">
+        <h2>Sticker Queue</h2>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button type="button" class="btn secondary sm" id="lAddLowBtn">+ Low Stock</button>
+          <button type="button" class="btn secondary sm" id="lGenMissingBtn">Gen Missing Barcodes</button>
+        </div>
+      </div>
+      <div class="lsearch-wrap">
+        <input id="lSearch" placeholder="Search or scan product by name, SKU, barcode, bin…" autocomplete="off" aria-label="Search products for labels">
+        <div id="lSearchResults" class="lsearch-results" style="display:none"></div>
+      </div>
+      <div id="lQueueList" class="lqueue-list">
+        <div class="lqueue-empty">Search and add products above, or open from Stock / Purchase Bill.</div>
+      </div>
+      <div id="lSummary" class="lsummary">0 stickers queued</div>
+    </div>
+  </section>
+
+  <section class="labels-preview-pane" aria-label="Sticker sheet print preview">
+    <div class="lpreview-bar no-print">
+      <strong id="lPreviewTitle">Sheet Preview</strong>
+      <span id="lPreviewInfo" class="tnum"></span>
+    </div>
+    <div id="lSheetContainer" class="lsheet-container"></div>
+  </section>
+</main>
+
+<div id="lToastContainer" class="toast-container no-print" aria-live="polite" aria-atomic="true"></div>
+
+<style>
+.topbar {
+  display: flex; align-items: center; justify-content: space-between;
+  background: var(--color-primary); color: var(--color-on-primary);
+  padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--color-primary-dark);
+  margin-bottom: var(--space-4); gap: var(--space-3); flex-wrap: wrap;
+}
+.brand { display: flex; align-items: center; gap: var(--space-2); }
+.brand h1 { margin: 0; font-size: 1.15rem; font-weight: 700; letter-spacing: -0.02em; }
+.tag {
+  font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
+  padding: 2px 8px; background: rgba(255,255,255,0.14); color: #E2E8F0; border-radius: var(--radius-sm);
+}
+.topbar-right { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 8px 14px; border-radius: var(--radius-sm); border: 1px solid transparent;
+  font-size: 0.875rem; font-weight: 600; cursor: pointer; text-decoration: none;
+  min-height: 40px; white-space: nowrap;
+}
+.btn.sm { min-height: 32px; padding: 4px 10px; font-size: 0.78rem; }
+.btn svg { width: 16px; height: 16px; flex: none; }
+.btn.primary { background: var(--color-accent); color: #fff; border-color: var(--color-accent); }
+.btn.primary:hover { background: var(--color-accent-hover); }
+.btn.secondary { background: var(--color-card); color: var(--color-fg); border-color: var(--color-border); }
+.btn.secondary:hover { background: var(--color-muted); }
+.btn.ghost { background: rgba(255,255,255,0.12); color: #fff; border-color: rgba(255,255,255,0.22); min-height: 36px; padding: 6px 12px; }
+.btn.ghost:hover { background: rgba(255,255,255,0.22); }
+.btn.danger-outline { background: #fff; color: var(--color-destructive); border-color: #FECACA; }
+.btn.danger-outline:hover { background: var(--color-destructive-bg); }
+
+.labels-wrap {
+  max-width: 1520px; margin: 0 auto; padding: 0 var(--space-4) var(--space-6);
+  display: grid; grid-template-columns: 420px minmax(0, 1fr); gap: var(--space-4); align-items: start;
+}
+@media (max-width: 980px) { .labels-wrap { grid-template-columns: 1fr; } }
+.labels-controls { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.lcard {
+  background: var(--color-card); border: 1px solid var(--color-border);
+  border-radius: var(--radius-md); padding: var(--space-4);
+}
+.lcard-hdr { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: var(--space-3); }
+.lcard-hdr h2 { margin: 0; font-size: 0.95rem; font-weight: 700; }
+.lform-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+.lfld { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.lfld.span-2 { grid-column: span 2; }
+.lfld label { font-size: 0.72rem; font-weight: 700; color: var(--color-muted-fg); text-transform: uppercase; letter-spacing: 0.03em; }
+.lfld input, .lfld select {
+  width: 100%; min-width: 0; padding: 7px 10px; border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm); font-size: 0.875rem; background: #fff; color: var(--color-fg); min-height: 38px;
+}
+.lchecks { display: flex; flex-wrap: wrap; gap: 12px; margin-top: var(--space-3); }
+.lcheck { display: inline-flex; align-items: center; gap: 6px; font-size: 0.82rem; font-weight: 600; color: var(--color-fg); cursor: pointer; }
+.lcheck input { width: 16px; height: 16px; accent-color: var(--color-accent); }
+.lhint { margin: var(--space-2) 0 0; font-size: 0.78rem; color: var(--color-muted-fg); }
+
+.lsearch-wrap { position: relative; margin-bottom: var(--space-2); }
+.lsearch-wrap input {
+  width: 100%; padding: 8px 12px; border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm); font-size: 0.88rem; min-height: 40px;
+}
+.lsearch-results {
+  position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 25;
+  background: #fff; border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.12); max-height: 240px; overflow-y: auto;
+}
+.lsearch-item {
+  width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  padding: 8px 10px; border: none; border-bottom: 1px solid var(--color-border);
+  background: #fff; text-align: left; cursor: pointer; font-size: 0.84rem;
+}
+.lsearch-item:last-child { border-bottom: none; }
+.lsearch-item:hover { background: var(--color-accent-soft); }
+
+.lqueue-list { border: 1px solid var(--color-border); border-radius: var(--radius-sm); max-height: 360px; overflow-y: auto; }
+.lqueue-empty { padding: 18px 12px; text-align: center; font-size: 0.84rem; color: var(--color-muted-fg); }
+.lqueue-row {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+  border-bottom: 1px solid var(--color-border);
+}
+.lqueue-row:last-child { border-bottom: none; }
+.lqueue-info { flex: 1; min-width: 0; }
+.lqueue-name { font-size: 0.85rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lqueue-sub { font-size: 0.74rem; color: var(--color-muted-fg); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.lqueue-warn { color: var(--color-warning-fg); font-weight: 700; }
+.lqueue-qty { width: 64px; padding: 5px 6px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); font-size: 0.85rem; text-align: center; min-height: 34px; }
+.lsummary { margin-top: var(--space-2); font-size: 0.82rem; font-weight: 600; color: var(--color-muted-fg); }
+
+.labels-preview-pane {
+  background: var(--color-muted); border: 1px solid var(--color-border);
+  border-radius: var(--radius-md); padding: var(--space-3); min-width: 0;
+}
+.lpreview-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--space-3); font-size: 0.85rem; color: var(--color-secondary); }
+.lsheet-container { display: flex; flex-direction: column; align-items: center; gap: var(--space-4); overflow-x: auto; }
+
+.sheet-page {
+  width: var(--page-w, 210mm);
+  height: var(--page-h, 297mm);
+  padding: var(--pad-top, 12mm) var(--pad-x, 7mm) var(--pad-bottom, 12mm);
+  background: #FFFFFF;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.12);
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--rows, 8), minmax(0, 1fr));
+  column-gap: var(--gap-x, 2.5mm);
+  row-gap: var(--gap-y, 2mm);
+  overflow: hidden;
+  flex: none;
+}
+
+.sticker-cell {
+  border: 1px dashed #CBD5E1;
+  border-radius: 2px;
+  padding: 1.8mm 2.2mm;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+  background: #FFFFFF;
+}
+.sticker-cell.blank { border-color: transparent; background: transparent; }
+.sticker-cell.calib {
+  border: 1px solid #334155;
+  align-items: center;
+  justify-content: center;
+  font-size: 8pt;
+  font-weight: 700;
+  color: #334155;
+}
+.st-name {
+  font-size: 7.8pt;
+  font-weight: 700;
+  line-height: 1.15;
+  color: #0F172A;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+.st-barcode {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.6mm 0;
+  overflow: hidden;
+}
+.st-barcode svg { width: 100%; height: 100%; max-height: 100%; display: block; }
+.st-nobarcode {
+  font-size: 7pt; color: #92400E; background: #FEF3C7;
+  padding: 2px 6px; border-radius: 3px; font-weight: 600;
+}
+.st-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  border-top: 0.25mm solid #E2E8F0;
+  padding-top: 0.6mm;
+}
+.st-price { font-size: 8.8pt; font-weight: 800; color: #0F172A; white-space: nowrap; }
+.st-right {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  font-size: 6.8pt;
+  font-weight: 600;
+  color: #334155;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.st-bin {
+  font-family: ui-monospace, monospace;
+  font-weight: 700;
+  color: #0F172A;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.toast-container { position: fixed; bottom: var(--space-4); right: var(--space-4); display: flex; flex-direction: column; gap: var(--space-2); z-index: 120; max-width: 360px; }
+.toast { padding: 10px 14px; border-radius: var(--radius-sm); font-size: 0.875rem; font-weight: 600; background: var(--color-primary-dark); color: #fff; }
+.toast.success { background: var(--color-accent-hover); }
+.toast.error { background: var(--color-destructive); }
+.toast.info { background: var(--color-primary-dark); }
+
+@media screen and (max-width: 1200px) {
+  .sheet-page { zoom: 0.72; }
+}
+@media screen and (max-width: 640px) {
+  .sheet-page { zoom: 0.45; }
+}
+
+@media print {
+  body { background: #FFFFFF !important; margin: 0 !important; padding: 0 !important; }
+  .no-print { display: none !important; }
+  .labels-wrap { display: block !important; max-width: none !important; padding: 0 !important; margin: 0 !important; }
+  .labels-preview-pane { border: none !important; background: transparent !important; padding: 0 !important; margin: 0 !important; }
+  .lsheet-container { display: block !important; overflow: visible !important; }
+  .sheet-page {
+    zoom: 1 !important;
+    box-shadow: none !important;
+    margin: 0 !important;
+    height: calc(var(--page-h, 297mm) - 0.5mm) !important;
+    page-break-after: always;
+    break-after: page;
+  }
+  .sheet-page:last-child { page-break-after: auto; break-after: auto; }
+  body:not(.print-borders) .sticker-cell:not(.calib) { border-color: transparent !important; }
+  body.print-borders .sticker-cell:not(.blank) { border: 0.25mm dashed #94A3B8 !important; }
+}
+</style>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+const PRESETS = {
+  'a4-3x8':    { page: 'a4',     cols: 3, rows: 8,  padTop: 12,   padBottom: 12,   padX: 7,   gapX: 2.5, gapY: 2   },
+  'a4-4x10':   { page: 'a4',     cols: 4, rows: 10, padTop: 10,   padBottom: 10,   padX: 6,   gapX: 2,   gapY: 1.5 },
+  'a4-3x10':   { page: 'a4',     cols: 3, rows: 10, padTop: 8,    padBottom: 8,    padX: 7,   gapX: 2.5, gapY: 0   },
+  'a4-2x5':    { page: 'a4',     cols: 2, rows: 5,  padTop: 6,    padBottom: 6,    padX: 4.5, gapX: 2.5, gapY: 1   },
+  'letter-3x10': { page: 'letter', cols: 3, rows: 10, padTop: 12.7, padBottom: 12.7, padX: 4.8, gapX: 3.2, gapY: 0 }
+};
+
+let allProducts = [];
+let queue = []; // Array<{ product, qty }>
+let svgCache = Object.create(null);
+let calibrationMode = false;
+
+function showToast(msg, type = 'info') {
+  const c = $('lToastContainer');
+  if (!c) return;
+  const el = document.createElement('div');
+  el.className = 'toast ' + type;
+  el.textContent = msg;
+  c.appendChild(el);
+  setTimeout(() => el.remove(), 3200);
+}
+
+async function api(url, opts = {}) {
+  const r = await fetch(url, {
+    method: opts.method || 'GET',
+    headers: opts.body ? { 'Content-Type': 'application/json' } : undefined,
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+  return data;
+}
+
+function getLayoutConfig() {
+  const page = $('lPageSize').value === 'letter' ? 'letter' : 'a4';
+  const pageW = page === 'letter' ? 215.9 : 210;
+  const pageH = page === 'letter' ? 279.4 : 297;
+  const cols = Math.max(1, Math.min(8, parseInt($('lCols').value, 10) || 3));
+  const rows = Math.max(1, Math.min(20, parseInt($('lRows').value, 10) || 8));
+  const padTop = Math.max(0, parseFloat($('lPadTop').value) || 0);
+  const padBottom = Math.max(0, parseFloat($('lPadBottom').value) || 0);
+  const padX = Math.max(0, parseFloat($('lPadX').value) || 0);
+  const gapX = Math.max(0, parseFloat($('lGapX').value) || 0);
+  const gapY = Math.max(0, parseFloat($('lGapY').value) || 0);
+  const skip = Math.max(0, Math.min(cols * rows - 1, parseInt($('lSkip').value, 10) || 0));
+  return { page, pageW, pageH, cols, rows, padTop, padBottom, padX, gapX, gapY, skip };
+}
+
+function applyPreset(name) {
+  const p = PRESETS[name];
+  $('lCustomBox').style.display = name === 'custom' ? 'grid' : 'none';
+  if (p) {
+    $('lPageSize').value = p.page;
+    $('lCols').value = String(p.cols);
+    $('lRows').value = String(p.rows);
+    $('lPadTop').value = String(p.padTop);
+    $('lPadBottom').value = String(p.padBottom);
+    $('lPadX').value = String(p.padX);
+    $('lGapX').value = String(p.gapX);
+    $('lGapY').value = String(p.gapY);
+  }
+}
+
+function savePrefs() {
+  try {
+    localStorage.setItem('fastbill_label_prefs', JSON.stringify({
+      preset: $('lPreset').value,
+      page: $('lPageSize').value,
+      cols: $('lCols').value,
+      rows: $('lRows').value,
+      padTop: $('lPadTop').value,
+      padBottom: $('lPadBottom').value,
+      padX: $('lPadX').value,
+      gapX: $('lGapX').value,
+      gapY: $('lGapY').value,
+      printBorders: $('lPrintBorders').checked
+    }));
+  } catch {}
+}
+
+function loadPrefs() {
+  try {
+    const raw = localStorage.getItem('fastbill_label_prefs');
+    if (!raw) { applyPreset('a4-3x8'); return; }
+    const p = JSON.parse(raw);
+    if (p.preset && (PRESETS[p.preset] || p.preset === 'custom')) {
+      $('lPreset').value = p.preset;
+      applyPreset(p.preset);
+    }
+    if (p.preset === 'custom') {
+      if (p.page) $('lPageSize').value = p.page;
+      if (p.cols) $('lCols').value = p.cols;
+      if (p.rows) $('lRows').value = p.rows;
+      if (p.padTop != null) $('lPadTop').value = p.padTop;
+      if (p.padBottom != null) $('lPadBottom').value = p.padBottom;
+      if (p.padX != null) $('lPadX').value = p.padX;
+      if (p.gapX != null) $('lGapX').value = p.gapX;
+      if (p.gapY != null) $('lGapY').value = p.gapY;
+    }
+    $('lPrintBorders').checked = !!p.printBorders;
+    document.body.classList.toggle('print-borders', !!p.printBorders);
+  } catch {
+    applyPreset('a4-3x8');
+  }
+}
+
+function productCode(prod) {
+  return (prod.barcode || '').trim() || (prod.sku || '').trim();
+}
+
+async function ensureBarcodesLoaded() {
+  const missing = [];
+  for (const item of queue) {
+    const code = productCode(item.product);
+    if (code && !svgCache[code]) missing.push(code);
+  }
+  if (missing.length === 0) return;
+  const res = await api('/api/barcodes/svg', { method: 'POST', body: { codes: missing } });
+  const svgs = res && res.svgs ? res.svgs : {};
+  for (const [k, v] of Object.entries(svgs)) {
+    svgCache[k] = v;
+  }
+}
+
+function renderQueue() {
+  const listEl = $('lQueueList');
+  if (queue.length === 0) {
+    listEl.innerHTML = '<div class="lqueue-empty">Search and add products above, or open from Stock / Purchase Bill.</div>';
+    $('lSummary').textContent = '0 stickers queued';
+    return;
+  }
+  listEl.innerHTML = queue.map((item, idx) => {
+    const p = item.product;
+    const code = productCode(p);
+    const binTxt = p.bin_location ? (' · Bin: ' + esc(p.bin_location)) : '';
+    const codeBadge = p.barcode
+      ? '<span class="tnum">' + esc(p.barcode) + '</span>'
+      : (p.sku
+        ? '<span class="tnum">SKU: ' + esc(p.sku) + '</span> <button type="button" class="btn secondary sm" onclick="genItemBarcode(' + idx + ')">Gen EAN-13</button>'
+        : '<span class="lqueue-warn">No barcode/SKU</span> <button type="button" class="btn secondary sm" onclick="genItemBarcode(' + idx + ')">Gen</button>');
+    return '<div class="lqueue-row">' +
+      '<div class="lqueue-info">' +
+        '<div class="lqueue-name">' + esc(p.name) + '</div>' +
+        '<div class="lqueue-sub"><span class="tnum">₹' + Number(p.sale_price || 0).toFixed(2) + '</span> · ' + esc(p.unit || 'piece') + binTxt + ' · ' + codeBadge + '</div>' +
+      '</div>' +
+      '<input type="number" class="lqueue-qty tnum" min="1" max="500" value="' + item.qty + '" aria-label="Sticker count for ' + esc(p.name) + '" onchange="setItemQty(' + idx + ', this.value)">' +
+      '<button type="button" class="btn danger-outline sm" aria-label="Remove ' + esc(p.name) + '" onclick="removeQueueItem(' + idx + ')">×</button>' +
+    '</div>';
+  }).join('');
+
+  const cfg = getLayoutConfig();
+  const perPage = cfg.cols * cfg.rows;
+  const totalStickers = queue.reduce((s, it) => s + it.qty, 0);
+  const totalCells = totalStickers + cfg.skip;
+  const pages = totalStickers > 0 ? Math.ceil(totalCells / perPage) : 0;
+  const rem = pages > 0 ? (pages * perPage - totalCells) : 0;
+  $('lSummary').textContent = totalStickers + ' sticker' + (totalStickers === 1 ? '' : 's') +
+    ' · ' + pages + ' ' + cfg.page.toUpperCase() + ' page' + (pages === 1 ? '' : 's') +
+    (pages > 0 ? (' (' + rem + ' empty slot' + (rem === 1 ? '' : 's') + ' on last page)') : '');
+}
+
+function buildStickerHtml(prod) {
+  const code = productCode(prod);
+  const bc = code && svgCache[code] ? svgCache[code].svg : '<div class="st-nobarcode">No barcode</div>';
+  const binHtml = prod.bin_location ? '<span class="st-bin">' + esc(prod.bin_location) + '</span>' : '';
+  return '<div class="sticker-cell">' +
+    '<div class="st-name">' + esc(prod.name) + '</div>' +
+    '<div class="st-barcode">' + bc + '</div>' +
+    '<div class="st-meta">' +
+      '<span class="st-price tnum">₹' + Number(prod.sale_price || 0).toFixed(2) + '</span>' +
+      '<span class="st-right"><span class="st-unit">' + esc(prod.unit || 'piece') + '</span>' + (binHtml ? ' · ' + binHtml : '') + '</span>' +
+    '</div>' +
+  '</div>';
+}
+
+async function renderSheet() {
+  const cfg = getLayoutConfig();
+  const pageStyle = $('lDynamicPageStyle');
+  if (pageStyle) {
+    pageStyle.textContent = '@page { size: ' + (cfg.page === 'letter' ? 'letter' : 'A4') + ' portrait; margin: 0; }';
+  }
+  const perPage = cfg.cols * cfg.rows;
+  const cellW = ((cfg.pageW - cfg.padX * 2 - cfg.gapX * (cfg.cols - 1)) / cfg.cols).toFixed(1);
+  const cellH = ((cfg.pageH - cfg.padTop - cfg.padBottom - cfg.gapY * (cfg.rows - 1)) / cfg.rows).toFixed(1);
+  const styleVars =
+    '--page-w:' + cfg.pageW + 'mm;--page-h:' + cfg.pageH + 'mm;' +
+    '--pad-top:' + cfg.padTop + 'mm;--pad-bottom:' + cfg.padBottom + 'mm;--pad-x:' + cfg.padX + 'mm;' +
+    '--cols:' + cfg.cols + ';--rows:' + cfg.rows + ';--gap-x:' + cfg.gapX + 'mm;--gap-y:' + cfg.gapY + 'mm;';
+
+  const container = $('lSheetContainer');
+
+  if (calibrationMode) {
+    $('lPreviewTitle').textContent = 'Calibration Grid (1 Page)';
+    $('lPreviewInfo').textContent = cfg.page.toUpperCase() + ' · ' + cfg.cols + '×' + cfg.rows + ' (' + cellW + '×' + cellH + ' mm/cell)';
+    const cells = [];
+    for (let i = 0; i < perPage; i++) {
+      const r = Math.floor(i / cfg.cols) + 1;
+      const c = (i % cfg.cols) + 1;
+      cells.push('<div class="sticker-cell calib">#' + (i + 1) + ' (R' + r + '·C' + c + ')<br>' + cellW + '×' + cellH + 'mm</div>');
+    }
+    container.innerHTML = '<div class="sheet-page" style="' + styleVars + '">' + cells.join('') + '</div>';
+    return;
+  }
+
+  await ensureBarcodesLoaded();
+  const expanded = [];
+  for (let i = 0; i < cfg.skip; i++) expanded.push('<div class="sticker-cell blank"></div>');
+  for (const item of queue) {
+    const html = buildStickerHtml(item.product);
+    for (let k = 0; k < item.qty; k++) expanded.push(html);
+  }
+
+  if (queue.length === 0) {
+    $('lPreviewTitle').textContent = 'Sheet Preview';
+    $('lPreviewInfo').textContent = cfg.page.toUpperCase() + ' · ' + cfg.cols + '×' + cfg.rows + ' (' + cellW + '×' + cellH + ' mm/cell)';
+    const blanks = Array.from({ length: perPage }, () => '<div class="sticker-cell"></div>').join('');
+    container.innerHTML = '<div class="sheet-page" style="' + styleVars + '">' + blanks + '</div>';
+    return;
+  }
+
+  const pageCount = Math.ceil(expanded.length / perPage);
+  $('lPreviewTitle').textContent = 'Sheet Preview (' + pageCount + ' page' + (pageCount === 1 ? '' : 's') + ')';
+  $('lPreviewInfo').textContent = cfg.page.toUpperCase() + ' · ' + cfg.cols + '×' + cfg.rows + ' (' + cellW + '×' + cellH + ' mm/cell)';
+
+  const pagesHtml = [];
+  for (let p = 0; p < pageCount; p++) {
+    const slice = expanded.slice(p * perPage, (p + 1) * perPage);
+    while (slice.length < perPage) slice.push('<div class="sticker-cell blank"></div>');
+    pagesHtml.push('<div class="sheet-page" style="' + styleVars + '">' + slice.join('') + '</div>');
+  }
+  container.innerHTML = pagesHtml.join('');
+}
+
+async function refreshAll() {
+  renderQueue();
+  await renderSheet();
+}
+
+function addProductToQueue(prod, qty = 1) {
+  calibrationMode = false;
+  $('lTestBtn').textContent = 'Calibration Grid';
+  const existing = queue.find(it => it.product.id === prod.id);
+  if (existing) existing.qty += qty;
+  else queue.push({ product: prod, qty });
+  refreshAll().catch(e => showToast(e.message, 'error'));
+}
+
+window.setItemQty = (idx, val) => {
+  const n = Math.max(1, Math.min(500, parseInt(val, 10) || 1));
+  if (queue[idx]) queue[idx].qty = n;
+  refreshAll().catch(e => showToast(e.message, 'error'));
+};
+
+window.removeQueueItem = (idx) => {
+  queue.splice(idx, 1);
+  refreshAll().catch(e => showToast(e.message, 'error'));
+};
+
+window.genItemBarcode = async (idx) => {
+  const item = queue[idx];
+  if (!item) return;
+  try {
+    const res = await api('/api/products/next-barcode');
+    if (!res.barcode) return;
+    const updated = await api('/api/products/' + item.product.id, { method: 'PUT', body: { barcode: res.barcode } });
+    item.product = updated;
+    const found = allProducts.findIndex(p => p.id === updated.id);
+    if (found >= 0) allProducts[found] = updated;
+    await refreshAll();
+    showToast('Generated barcode ' + updated.barcode, 'success');
+  } catch (e) {
+    showToast('Failed: ' + e.message, 'error');
+  }
+};
+
+function renderSearchResults() {
+  const box = $('lSearchResults');
+  const q = ($('lSearch').value || '').trim().toLowerCase();
+  if (!q) { box.style.display = 'none'; box.innerHTML = ''; return; }
+  const hits = allProducts.filter(p =>
+    (p.name || '').toLowerCase().includes(q) ||
+    (p.sku || '').toLowerCase().includes(q) ||
+    (p.barcode || '').toLowerCase().includes(q) ||
+    (p.bin_location || '').toLowerCase().includes(q)
+  ).slice(0, 12);
+  if (hits.length === 0) {
+    box.innerHTML = '<div style="padding:10px;font-size:0.82rem;color:var(--color-muted-fg)">No matching products</div>';
+    box.style.display = 'block';
+    return;
+  }
+  box.innerHTML = hits.map(p =>
+    '<button type="button" class="lsearch-item" data-id="' + p.id + '">' +
+      '<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><strong>' + esc(p.name) + '</strong> <span style="color:var(--color-muted-fg);font-size:0.76rem">' + esc(p.barcode || p.sku || '') + (p.bin_location ? ' · ' + esc(p.bin_location) : '') + '</span></span>' +
+      '<span class="tnum" style="font-weight:700;flex:none">₹' + Number(p.sale_price || 0).toFixed(2) + ' / ' + esc(p.unit || 'piece') + '</span>' +
+    '</button>'
+  ).join('');
+  box.querySelectorAll('.lsearch-item').forEach(btn => {
+    btn.onclick = () => {
+      const id = Number(btn.dataset.id);
+      const prod = allProducts.find(x => x.id === id);
+      if (prod) addProductToQueue(prod, 1);
+      $('lSearch').value = '';
+      box.style.display = 'none';
+    };
+  });
+  box.style.display = 'block';
+}
+
+$('lSearch').addEventListener('input', renderSearchResults);
+$('lSearch').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  const q = ($('lSearch').value || '').trim().toLowerCase();
+  if (!q) return;
+  const exact = allProducts.find(p => (p.barcode || '').toLowerCase() === q || (p.sku || '').toLowerCase() === q);
+  if (exact) {
+    e.preventDefault();
+    addProductToQueue(exact, 1);
+    $('lSearch').value = '';
+    $('lSearchResults').style.display = 'none';
+  }
+});
+document.addEventListener('click', (e) => {
+  if (!e.target.closest || !e.target.closest('.lsearch-wrap')) $('lSearchResults').style.display = 'none';
+});
+
+$('lPreset').onchange = () => { applyPreset($('lPreset').value); savePrefs(); refreshAll().catch(console.error); };
+['lPageSize', 'lCols', 'lRows', 'lPadTop', 'lPadBottom', 'lPadX', 'lGapX', 'lGapY', 'lSkip'].forEach(id => {
+  $(id).addEventListener('change', () => {
+    if (id !== 'lSkip' && $('lPreset').value !== 'custom' && id !== 'lPageSize') $('lPreset').value = 'custom';
+    savePrefs();
+    refreshAll().catch(console.error);
+  });
+});
+$('lPrintBorders').onchange = () => {
+  document.body.classList.toggle('print-borders', $('lPrintBorders').checked);
+  savePrefs();
+};
+$('lTestBtn').onclick = () => {
+  calibrationMode = !calibrationMode;
+  $('lTestBtn').textContent = calibrationMode ? 'Back to Stickers' : 'Calibration Grid';
+  renderSheet().catch(console.error);
+};
+$('lClearBtn').onclick = () => { queue = []; calibrationMode = false; $('lTestBtn').textContent = 'Calibration Grid'; refreshAll().catch(console.error); };
+$('lPrintBtn').onclick = () => {
+  if (!calibrationMode && queue.length === 0) {
+    showToast('Add at least one product or use Calibration Grid first.', 'error');
+    return;
+  }
+  window.print();
+};
+
+$('lAddLowBtn').onclick = async () => {
+  try {
+    const low = await api('/api/low-stock');
+    if (!low || low.length === 0) { showToast('No low stock items found.', 'info'); return; }
+    let added = 0;
+    for (const row of low) {
+      const prod = allProducts.find(p => p.id === row.id);
+      if (prod) { addProductToQueue(prod, 1); added++; }
+    }
+    showToast('Added ' + added + ' low-stock product(s).', 'success');
+  } catch (e) {
+    showToast('Failed: ' + e.message, 'error');
+  }
+};
+
+$('lGenMissingBtn').onclick = async () => {
+  const missing = queue.filter(it => !(it.product.barcode || '').trim());
+  if (missing.length === 0) { showToast('All queued products already have barcodes.', 'info'); return; }
+  try {
+    for (const it of missing) {
+      const res = await api('/api/products/next-barcode');
+      if (res.barcode) {
+        const updated = await api('/api/products/' + it.product.id, { method: 'PUT', body: { barcode: res.barcode } });
+        it.product = updated;
+        const idx = allProducts.findIndex(p => p.id === updated.id);
+        if (idx >= 0) allProducts[idx] = updated;
+      }
+    }
+    await refreshAll();
+    showToast('Generated barcodes for ' + missing.length + ' product(s).', 'success');
+  } catch (e) {
+    showToast('Failed: ' + e.message, 'error');
+  }
+};
+
+async function init() {
+  loadPrefs();
+  allProducts = await api('/api/products?include_inactive=1');
+  const params = new URLSearchParams(location.search);
+  const pid = Number(params.get('product') || 0);
+  const purId = Number(params.get('purchase') || 0);
+  if (pid > 0) {
+    const prod = allProducts.find(p => p.id === pid);
+    const qty = Math.max(1, parseInt(params.get('qty') || '1', 10) || 1);
+    if (prod) queue.push({ product: prod, qty });
+  } else if (purId > 0) {
+    const data = await api('/api/purchases/' + purId);
+    for (const it of (data.items || [])) {
+      const prod = allProducts.find(p => p.id === it.product_id);
+      if (prod) {
+        const qty = Math.max(1, Math.round(Number(it.quantity) || 1));
+        queue.push({ product: prod, qty });
+      }
+    }
+  }
+  await refreshAll();
+}
+init().catch(e => showToast('Error loading labels: ' + e.message, 'error'));
+</script>
+`);
+
+function productFormHtml(mode: "add" | "edit"): string {
+  const isAdd = mode === "add";
+  const p = isAdd ? "p" : "e";
+  const formId = isAdd ? "add-product-form" : "edit-product-form";
+  const title = isAdd ? "Add New Product" : "Edit Product";
+  const closeAria = isAdd ? "Close Add Product" : "Close Edit Product";
+  const saveLabel = isAdd ? "Save Product" : "Save Changes";
+  const barcodePlaceholder = isAdd ? "Auto or scan EAN-13" : "e.g. 2000000000018";
+  const unitOptions = DEFAULT_UNITS.map(([name]) => `<option>${name}</option>`).join("");
+  const trailingField = isAdd
+    ? `<div class="fld"><label for="pInitialStock">Initial Stock</label><input id="pInitialStock" type="number" min="0" value="0"></div>`
+    : `<div class="fld"><label for="eActive">Active</label><select id="eActive"><option value="1">Yes</option><option value="0">No</option></select></div>`;
+  const hiddenId = isAdd ? "" : `<input type="hidden" id="eProductId">`;
+
+  return `<form id="${formId}" class="form-panel" style="display:none" novalidate>
+      <div class="panel-header">
+        <h3>${title}</h3>
+        <button type="button" class="btn icon-btn" id="${p}CancelTopBtn" aria-label="${closeAria}">${ICON_CLOSE}</button>
+      </div>
+      ${hiddenId}
+      <div class="form-grid">
+        <div class="fld span-2"><label for="${p}Name">Name <span class="req">*</span></label><input id="${p}Name" placeholder="e.g. M6 x 20mm SS Bolt" required></div>
+        <div class="fld"><label for="${p}Sku">SKU</label><input id="${p}Sku" placeholder="e.g. BOLT-M6-20"></div>
+        <div class="fld span-2"><label for="${p}Barcode">Barcode Number</label><div class="fld-inline"><input id="${p}Barcode" placeholder="${barcodePlaceholder}"><button type="button" class="btn secondary sm" id="${p}GenBarcodeBtn" title="Generate barcode">Gen</button></div></div>
+        <div class="fld"><label for="${p}Category">Category</label><input id="${p}Category" placeholder="Fasteners"></div>
+        <div class="fld"><label for="${p}Unit">Unit</label><select id="${p}Unit">${unitOptions}</select></div>
+        <div class="fld"><label for="${p}PurchasePrice">Purchase Price (₹)</label><input id="${p}PurchasePrice" type="number" step="0.01" min="0" placeholder="0.00"></div>
+        <div class="fld"><label for="${p}SalePrice">Sale Price (₹) <span class="req">*</span></label><input id="${p}SalePrice" type="number" step="0.01" min="0" placeholder="0.00" required></div>
+        <div class="fld"><label for="${p}LowStock">Low Stock Threshold</label><input id="${p}LowStock" type="number" min="0" value="10"></div>
+        <div class="fld"><label for="${p}Hsn">HSN Code</label><input id="${p}Hsn" placeholder="7318"></div>
+        <div class="fld"><label for="${p}Bin">Bin Location</label><input id="${p}Bin" placeholder="A1-Shelf-B"></div>
+        ${trailingField}
+        <div class="fld span-2">
+          <span class="fld-label" id="${p}IconLabel">Product Icon</span>
+          <input type="hidden" id="${p}Icon" value="">
+          <div class="icon-trigger-row" role="group" aria-labelledby="${p}IconLabel">
+            <span class="icon-preview" id="${p}IconPreview">Auto</span>
+            <button type="button" class="btn secondary sm" id="${p}PickIconBtn">Choose Icon…</button>
+            <button type="button" class="btn secondary sm" id="${p}ClearIconBtn">Auto</button>
+          </div>
+        </div>
+      </div>
+      <div class="form-actions">
+        <button type="submit" class="btn primary" id="${p}SaveBtn">${saveLabel}</button>
+        <button type="button" class="btn secondary" id="${p}CancelBtn">Cancel</button>
+      </div>
+      <div id="${p}Msg" class="panel-msg" role="alert"></div>
+    </form>`;
+}
+
 const POS_HTML = htmlPage(`
 <header class="topbar">
   <div class="brand">
@@ -1301,72 +2134,9 @@ const POS_HTML = htmlPage(`
       </div>
     </div>
 
-    <div id="add-product-form" class="form-panel" style="display:none">
-      <div class="panel-header">
-        <h3>Add New Product</h3>
-        <button type="button" class="btn icon-btn" id="pCancelTopBtn" aria-label="Close Add Product">${ICON_CLOSE}</button>
-      </div>
-      <div class="form-grid">
-        <div class="fld"><label for="pSku">SKU</label><input id="pSku" placeholder="e.g. BOLT-M6-20"></div>
-        <div class="fld"><label for="pName">Name <span class="req">*</span></label><input id="pName" placeholder="e.g. M6 x 20mm SS Bolt"></div>
-        <div class="fld"><label for="pCategory">Category</label><input id="pCategory" placeholder="Fasteners"></div>
-        <div class="fld"><label for="pUnit">Unit</label><select id="pUnit"><option>piece</option><option>kg</option><option>gram</option><option>meter</option><option>packet</option><option>box</option></select></div>
-        <div class="fld"><label for="pPurchasePrice">Purchase Price (₹)</label><input id="pPurchasePrice" type="number" step="0.01" placeholder="0.00"></div>
-        <div class="fld"><label for="pSalePrice">Sale Price (₹) <span class="req">*</span></label><input id="pSalePrice" type="number" step="0.01" placeholder="0.00"></div>
-        <div class="fld"><label for="pLowStock">Low Stock Threshold</label><input id="pLowStock" type="number" value="10"></div>
-        <div class="fld"><label for="pHsn">HSN Code</label><input id="pHsn" placeholder="7318"></div>
-        <div class="fld"><label for="pBin">Bin Location</label><input id="pBin" placeholder="A1-Shelf-B"></div>
-        <div class="fld"><label for="pInitialStock">Initial Stock</label><input id="pInitialStock" type="number" value="0"></div>
-      </div>
-      <div class="fld" style="margin-top:var(--space-2)">
-        <span class="fld-label" id="pIconLabel">Product Icon</span>
-        <input type="hidden" id="pIcon" value="">
-        <div class="icon-trigger-row" role="group" aria-labelledby="pIconLabel">
-          <span class="icon-preview" id="pIconPreview">Auto</span>
-          <button type="button" class="btn secondary sm" id="pPickIconBtn">Choose Icon…</button>
-          <button type="button" class="btn secondary sm" id="pClearIconBtn">Auto</button>
-        </div>
-      </div>
-      <div class="form-actions">
-        <button type="button" class="btn primary" id="pSaveBtn">Save Product</button>
-        <button type="button" class="btn secondary" id="pCancelBtn">Cancel</button>
-      </div>
-      <div id="pMsg" class="panel-msg" role="alert"></div>
-    </div>
+    ${productFormHtml("add")}
 
-    <div id="edit-product-form" class="form-panel" style="display:none">
-      <div class="panel-header">
-        <h3>Edit Product</h3>
-        <button type="button" class="btn icon-btn" id="eCancelTopBtn" aria-label="Close Edit Product">${ICON_CLOSE}</button>
-      </div>
-      <input type="hidden" id="eProductId">
-      <div class="form-grid">
-        <div class="fld"><label for="eSku">SKU</label><input id="eSku" placeholder="e.g. BOLT-M6-20"></div>
-        <div class="fld"><label for="eName">Name <span class="req">*</span></label><input id="eName" placeholder="e.g. M6 x 20mm SS Bolt"></div>
-        <div class="fld"><label for="eCategory">Category</label><input id="eCategory" placeholder="Fasteners"></div>
-        <div class="fld"><label for="eUnit">Unit</label><select id="eUnit"><option>piece</option><option>kg</option><option>gram</option><option>meter</option><option>packet</option><option>box</option></select></div>
-        <div class="fld"><label for="ePurchasePrice">Purchase Price (₹)</label><input id="ePurchasePrice" type="number" step="0.01" placeholder="0.00"></div>
-        <div class="fld"><label for="eSalePrice">Sale Price (₹) <span class="req">*</span></label><input id="eSalePrice" type="number" step="0.01" placeholder="0.00"></div>
-        <div class="fld"><label for="eLowStock">Low Stock Threshold</label><input id="eLowStock" type="number" value="10"></div>
-        <div class="fld"><label for="eHsn">HSN Code</label><input id="eHsn" placeholder="7318"></div>
-        <div class="fld"><label for="eBin">Bin Location</label><input id="eBin" placeholder="A1-Shelf-B"></div>
-        <div class="fld"><label for="eActive">Active</label><select id="eActive"><option value="1">Yes</option><option value="0">No</option></select></div>
-      </div>
-      <div class="fld" style="margin-top:var(--space-2)">
-        <span class="fld-label" id="eIconLabel">Product Icon</span>
-        <input type="hidden" id="eIcon" value="">
-        <div class="icon-trigger-row" role="group" aria-labelledby="eIconLabel">
-          <span class="icon-preview" id="eIconPreview">Auto</span>
-          <button type="button" class="btn secondary sm" id="ePickIconBtn">Choose Icon…</button>
-          <button type="button" class="btn secondary sm" id="eClearIconBtn">Auto</button>
-        </div>
-      </div>
-      <div class="form-actions">
-        <button type="button" class="btn primary" id="eSaveBtn">Save Changes</button>
-        <button type="button" class="btn secondary" id="eCancelBtn">Cancel</button>
-      </div>
-      <div id="eMsg" class="panel-msg" role="alert"></div>
-    </div>
+    ${productFormHtml("edit")}
 
     <div id="customer-panel" class="form-panel" style="display:none">
       <div class="panel-header">
@@ -1387,8 +2157,10 @@ const POS_HTML = htmlPage(`
         <button type="button" class="btn icon-btn" id="sCloseBtn" aria-label="Close Stock Management">${ICON_CLOSE}</button>
       </div>
       <div class="panel-search">
-        <input id="sSearch" placeholder="Search products by name, SKU, or category…" aria-label="Search stock">
+        <input id="sSearch" placeholder="Search products by name, SKU, barcode, or category…" aria-label="Search stock">
+        <label class="panel-check"><input type="checkbox" id="sShowInactive"> Show inactive</label>
         <button type="button" class="btn secondary" id="sRefresh">Refresh</button>
+        <a href="/labels" class="btn secondary" title="Print barcode sticker sheets">${ICON_BARCODE} Labels</a>
         <button type="button" class="btn secondary" id="newPurchaseBtn">+ Purchase Bill</button>
         <button type="button" class="btn primary" id="addProductBtn">+ Product</button>
       </div>
@@ -1813,18 +2585,21 @@ const POS_HTML = htmlPage(`
 }
 .prod-icon svg { width: 54px; height: 54px; stroke-width: 1.5; }
 .prod-card:hover .prod-icon { opacity: 0.14; color: var(--color-accent); transform: rotate(-6deg) scale(1.04); }
-.icon-trigger-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.icon-trigger-row { display: flex; align-items: stretch; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.icon-trigger-row .btn.sm { min-height: 42px; }
 .icon-preview {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 34px;
-  padding: 4px 10px;
+  flex: 1;
+  min-width: 90px;
+  min-height: 42px;
+  padding: 6px 10px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   background: var(--color-bg);
   color: var(--color-fg);
-  font-size: 0.8rem;
+  font-size: 0.85rem;
   font-weight: 600;
 }
 .icon-preview svg { width: 16px; height: 16px; color: var(--color-accent); }
@@ -1992,21 +2767,51 @@ const POS_HTML = htmlPage(`
 }
 .panel-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--space-3); }
 .panel-header h3 { margin: 0; font-size: 0.95rem; font-weight: 700; color: var(--color-fg); }
-.panel-search { display: flex; gap: var(--space-2); align-items: center; margin-bottom: var(--space-3); }
-.panel-search input {
+.panel-search { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin-bottom: var(--space-3); }
+.panel-search input:not([type="checkbox"]) {
   flex: 1;
+  min-width: 180px;
   padding: 8px 12px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   font-size: 0.9rem;
   min-height: 44px;
 }
-.panel-search input:focus-visible { outline: 2px solid var(--color-accent); border-color: var(--color-accent); }
+.panel-search input:not([type="checkbox"]):focus-visible { outline: 2px solid var(--color-accent); border-color: var(--color-accent); }
+.panel-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--color-muted-fg);
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+}
+.panel-check input { width: 16px; height: 16px; accent-color: var(--color-accent); cursor: pointer; }
+.badge-inactive {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  background: var(--color-muted);
+  color: var(--color-muted-fg);
+  border: 1px solid var(--color-border);
+}
 .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--space-2); }
-.fld { display: flex; flex-direction: column; gap: 4px; }
+.fld { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.fld.span-2 { grid-column: span 2; }
+.fld-inline { display: flex; gap: 6px; min-width: 0; }
+.fld-inline input { flex: 1; min-width: 0; }
 .fld label, .fld .fld-label { font-size: 0.72rem; font-weight: 700; color: var(--color-muted-fg); text-transform: uppercase; letter-spacing: 0.03em; }
 .fld .req { color: var(--color-destructive); }
 .fld input, .fld select {
+  width: 100%;
+  min-width: 0;
   padding: 8px 10px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
@@ -2177,6 +2982,7 @@ const POS_HTML = htmlPage(`
   .customer-bar { flex-direction: column; align-items: stretch; }
   .quick-add { grid-template-columns: repeat(2, 1fr); }
   .device-indicator .dev-text { display: none; }
+  .fld.span-2 { grid-column: span 1; }
 }
 @media print {
   @page { size: 80mm auto; margin: 2mm; }
@@ -2200,6 +3006,7 @@ const ICON_MORE = ${JSON.stringify(ICON_MORE)};
 const ICON_CLOSE = ${JSON.stringify(ICON_CLOSE)};
 const ICON_EDIT = ${JSON.stringify(ICON_EDIT)};
 const ICON_TRASH = ${JSON.stringify(ICON_TRASH)};
+const ICON_BARCODE = ${JSON.stringify(ICON_BARCODE)};
 
 const $ = id => document.getElementById(id);
 const on = (id, event, handler) => { const el = $(id); if (el) el[event] = handler; };
@@ -2929,14 +3736,18 @@ async function search(submitEnter = false) {
   const q = m ? m[2].trim() : raw;
   if (!q) { renderProducts(window.__products); return; }
   const results = await api('/api/products?search=' + encodeURIComponent(q));
-  if (submitEnter && m && results.length > 0 && qty > 0) {
-    const exact = results.find(p => (p.sku || '').toLowerCase() === q.toLowerCase()) || results[0];
-    await addProduct(exact.id, qty, exact);
-    searchEl.value = '';
-    window.__searchQty = 1;
-    renderProducts(window.__products);
-    showToast('Added ' + qty + ' × ' + exact.name, 'success');
-    return;
+  if (submitEnter && results.length > 0 && qty > 0) {
+    const qLow = q.toLowerCase();
+    const exact = results.find(p => (p.barcode || '').toLowerCase() === qLow || (p.sku || '').toLowerCase() === qLow);
+    const chosen = exact || (m ? results[0] : null);
+    if (chosen) {
+      await addProduct(chosen.id, qty, chosen);
+      searchEl.value = '';
+      window.__searchQty = 1;
+      renderProducts(window.__products);
+      showToast('Added ' + qty + ' × ' + chosen.name, 'success');
+      return;
+    }
   }
   renderProducts(results);
 }
@@ -3109,7 +3920,7 @@ function renderProducts(products) {
       '<div class="prod-card-top">' +
         '<span class="prod-name">' + esc(p.name) + '</span>' +
       '</div>' +
-      '<div class="prod-meta">' + esc(p.sku || p.category || p.unit) + ' · ' + esc(p.unit) + '</div>' +
+      '<div class="prod-meta">' + esc(p.sku || p.barcode || p.category || p.unit) + ' · ' + esc(p.unit) + '</div>' +
       '<div class="prod-card-bottom">' +
         '<span class="prod-price tnum">₹' + Number(p.sale_price).toFixed(2) + '</span>' +
         '<span class="stock-pill tnum' + (isLow ? ' low' : '') + '">' + qty + ' ' + esc(p.unit) + '</span>' +
@@ -3518,6 +4329,7 @@ const sMsg = $('sMsg');
 const rMsg = $('rMsg');
 const eProductId = $('eProductId');
 const eSku = $('eSku');
+const eBarcode = $('eBarcode');
 const eName = $('eName');
 const eCategory = $('eCategory');
 const eUnit = $('eUnit');
@@ -3529,7 +4341,10 @@ const eBin = $('eBin');
 const eActive = $('eActive');
 const eMsg = $('eMsg');
 
+let returnToStockPanel = false;
+
 function closeAllPanels() {
+  returnToStockPanel = false;
   addProductForm.style.display = 'none';
   editProductForm.style.display = 'none';
   customerPanel.style.display = 'none';
@@ -3537,20 +4352,32 @@ function closeAllPanels() {
   if (receiptsPanel) receiptsPanel.style.display = 'none';
 }
 
+function closeProductForm(formEl, msgEl) {
+  formEl.style.display = 'none';
+  msgEl.textContent = '';
+  if (returnToStockPanel) {
+    returnToStockPanel = false;
+    stockPanel.style.display = 'block';
+    loadStockPanel();
+  }
+}
+
 on('addProductBtn', 'onclick', () => {
   const wasOpen = addProductForm.style.display === 'block';
+  const wasStockOpen = stockPanel.style.display === 'block';
   closeAllPanels();
   if (!wasOpen) {
+    returnToStockPanel = wasStockOpen;
     addProductForm.style.display = 'block';
     pMsg.textContent = '';
     setProductIconPreview('pIcon', 'pIconPreview', '');
     $('pName').focus();
   }
 });
-on('pCancelBtn', 'onclick', () => { addProductForm.style.display = 'none'; pMsg.textContent = ''; });
-on('pCancelTopBtn', 'onclick', () => { addProductForm.style.display = 'none'; pMsg.textContent = ''; });
-on('eCancelBtn', 'onclick', () => { editProductForm.style.display = 'none'; eMsg.textContent = ''; });
-on('eCancelTopBtn', 'onclick', () => { editProductForm.style.display = 'none'; eMsg.textContent = ''; });
+on('pCancelBtn', 'onclick', () => closeProductForm(addProductForm, pMsg));
+on('pCancelTopBtn', 'onclick', () => closeProductForm(addProductForm, pMsg));
+on('eCancelBtn', 'onclick', () => closeProductForm(editProductForm, eMsg));
+on('eCancelTopBtn', 'onclick', () => closeProductForm(editProductForm, eMsg));
 on('cCloseBtn', 'onclick', () => { customerPanel.style.display = 'none'; });
 on('sCloseBtn', 'onclick', () => { stockPanel.style.display = 'none'; });
 on('rCloseBtn', 'onclick', () => { if (receiptsPanel) receiptsPanel.style.display = 'none'; });
@@ -3675,7 +4502,9 @@ window.viewPurchaseReceipt = async (purchaseId) => {
     openModal({
       title: 'Purchase ' + (p.purchase_no || ''),
       submitLabel: 'Print Receipt',
-      extraFooterHtml: '<button type="button" class="btn danger sm" id="deletePurchaseModalBtn" style="margin-right:auto">' + ICON_TRASH + ' Delete</button>',
+      extraFooterHtml:
+        '<button type="button" class="btn danger sm" id="deletePurchaseModalBtn">' + ICON_TRASH + ' Delete</button>' +
+        '<a href="/labels?purchase=' + encodeURIComponent(p.id) + '" class="btn secondary sm" style="margin-right:auto">' + ICON_BARCODE + ' Print Labels</a>',
       bodyHtml:
         '<div style="font-size:0.8rem;color:var(--color-muted-fg);display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">' +
           '<span>Supplier: <strong>' + esc(p.supplier_name || 'Direct Restock') + '</strong></span>' +
@@ -3853,37 +4682,95 @@ on('rSearch', 'oninput', () => { clearTimeout(window.__rTimer); window.__rTimer 
 on('rDate', 'onchange', () => loadReceiptsPanel());
 on('rRefresh', 'onclick', () => loadReceiptsPanel());
 
-on('pSaveBtn', 'onclick', async () => {
-  const name = $('pName').value.trim();
-  if (!name) { pMsg.textContent = 'Name is required.'; pMsg.style.color = '#DC2626'; $('pName').focus(); return; }
+async function fillNextBarcode(inputEl) {
+  try {
+    const res = await api('/api/products/next-barcode');
+    if (res && res.barcode && inputEl) inputEl.value = res.barcode;
+  } catch (e) {
+    showToast('Failed to generate barcode: ' + e.message, 'error');
+  }
+}
+on('pGenBarcodeBtn', 'onclick', () => fillNextBarcode($('pBarcode')));
+on('eGenBarcodeBtn', 'onclick', () => fillNextBarcode(eBarcode));
+
+function readNonNegNum(el, label, required, msgEl) {
+  const raw = (el.value || '').trim();
+  if (!raw) {
+    if (required) {
+      msgEl.textContent = label + ' is required.';
+      msgEl.style.color = '#DC2626';
+      el.focus();
+      return null;
+    }
+    return 0;
+  }
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) {
+    msgEl.textContent = label + ' must be 0 or greater.';
+    msgEl.style.color = '#DC2626';
+    el.focus();
+    return null;
+  }
+  return n;
+}
+
+function buildProductPayload(prefix, msgEl) {
+  const nameEl = $(prefix + 'Name');
+  const name = nameEl.value.trim();
+  if (!name) {
+    msgEl.textContent = 'Name is required.';
+    msgEl.style.color = '#DC2626';
+    nameEl.focus();
+    return null;
+  }
+  const purchasePrice = readNonNegNum($(prefix + 'PurchasePrice'), 'Purchase price', false, msgEl);
+  if (purchasePrice === null) return null;
+  const salePrice = readNonNegNum($(prefix + 'SalePrice'), 'Sale price', true, msgEl);
+  if (salePrice === null) return null;
+  const lowStock = readNonNegNum($(prefix + 'LowStock'), 'Low stock threshold', false, msgEl);
+  if (lowStock === null) return null;
+  const barcodeEl = $(prefix + 'Barcode');
   const payload = {
-    sku: $('pSku').value.trim() || null,
+    sku: $(prefix + 'Sku').value.trim() || null,
+    barcode: barcodeEl ? (barcodeEl.value.trim() || null) : null,
     name,
-    category: $('pCategory').value.trim() || null,
-    unit: $('pUnit').value,
-    purchase_price: $('pPurchasePrice').value || 0,
-    sale_price: $('pSalePrice').value || 0,
-    low_stock_threshold: $('pLowStock').value || 0,
-    hsn_code: $('pHsn').value.trim() || null,
-    bin_location: $('pBin').value.trim() || null,
-    icon: $('pIcon').value || null,
-    initial_stock: $('pInitialStock').value || 0
+    category: $(prefix + 'Category').value.trim() || null,
+    unit: $(prefix + 'Unit').value,
+    purchase_price: purchasePrice,
+    sale_price: salePrice,
+    low_stock_threshold: lowStock,
+    hsn_code: $(prefix + 'Hsn').value.trim() || null,
+    bin_location: $(prefix + 'Bin').value.trim() || null,
+    icon: $(prefix + 'Icon').value || null
   };
+  if (prefix === 'p') {
+    const initStock = readNonNegNum($('pInitialStock'), 'Initial stock', false, msgEl);
+    if (initStock === null) return null;
+    payload.initial_stock = initStock;
+  } else {
+    payload.active = eActive.value === '1';
+  }
+  return payload;
+}
+
+addProductForm.onsubmit = async (e) => {
+  e.preventDefault();
+  const payload = buildProductPayload('p', pMsg);
+  if (!payload) return;
   try {
     const row = await api('/api/products', { method: 'POST', body: payload });
-    pMsg.textContent = '';
-    ['pSku', 'pName', 'pCategory', 'pPurchasePrice', 'pSalePrice', 'pHsn', 'pBin', 'pIcon'].forEach(id => $(id).value = '');
+    ['pSku', 'pBarcode', 'pName', 'pCategory', 'pPurchasePrice', 'pSalePrice', 'pHsn', 'pBin', 'pIcon'].forEach(id => $(id).value = '');
     $('pLowStock').value = '10';
     $('pInitialStock').value = '0';
     window.__products = await api('/api/products');
     renderProducts(window.__products);
-    addProductForm.style.display = 'none';
+    closeProductForm(addProductForm, pMsg);
     showToast('Product added: ' + row.name, 'success');
-  } catch (e) {
-    pMsg.textContent = 'Error: ' + (e.message || e);
+  } catch (err) {
+    pMsg.textContent = 'Error: ' + (err.message || err);
     pMsg.style.color = '#DC2626';
   }
-});
+};
 
 on('toggleCustomers', 'onclick', () => {
   const wasOpen = customerPanel.style.display === 'block';
@@ -4066,6 +4953,7 @@ window.toggleActionMenu = (event, btn) => {
 
 window.menuAdjust = btn => { closeActionMenus(); window.adjustStock(btn); };
 window.menuEdit = id => { closeActionMenus(); window.openEditProduct(id); };
+window.menuLabels = id => { closeActionMenus(); window.location.href = '/labels?product=' + encodeURIComponent(id); };
 window.menuDelete = btn => { closeActionMenus(); window.deleteProduct(parseInt(btn.dataset.id, 10), btn.dataset.name); };
 
 document.addEventListener('click', e => {
@@ -4080,9 +4968,10 @@ document.addEventListener('keydown', e => {
 
 async function loadStockPanel() {
   try {
-    const products = await api('/api/products');
+    const showInactive = $('sShowInactive') && $('sShowInactive').checked;
+    const products = await api('/api/products' + (showInactive ? '?include_inactive=1' : ''));
     const q = sSearch.value.toLowerCase();
-    const filtered = products.filter(p => p.name.toLowerCase().includes(q) || (p.sku || '').toLowerCase().includes(q) || (p.category || '').toLowerCase().includes(q));
+    const filtered = products.filter(p => p.name.toLowerCase().includes(q) || (p.sku || '').toLowerCase().includes(q) || (p.barcode || '').toLowerCase().includes(q) || (p.category || '').toLowerCase().includes(q));
     if (filtered.length === 0) {
       stockList.innerHTML = '<div class="cart-empty">No products found.</div>';
       return;
@@ -4091,14 +4980,16 @@ async function loadStockPanel() {
       const qty = Number(p.quantity || 0);
       const threshold = Number(p.low_stock_threshold || 0);
       const low = qty <= threshold;
-      return '<div class="list-row">' +
-        '<div style="flex:1;min-width:0"><div style="font-weight:600">' + esc(p.name) + '</div><div style="font-size:0.78rem;color:var(--color-muted-fg)">' + esc(p.sku || '-') + ' · ' + esc(p.unit) + ' · ' + esc(p.category || '-') + '</div></div>' +
+      const inactiveBadge = p.active ? '' : '<span class="badge-inactive">Inactive</span>';
+      return '<div class="list-row"' + (p.active ? '' : ' style="opacity:0.72"') + '>' +
+        '<div style="flex:1;min-width:0"><div style="font-weight:600">' + esc(p.name) + inactiveBadge + '</div><div style="font-size:0.78rem;color:var(--color-muted-fg)">' + esc(p.sku || '-') + (p.barcode ? ' · <span class="tnum">' + esc(p.barcode) + '</span>' : '') + ' · ' + esc(p.unit) + ' · ' + esc(p.category || '-') + '</div></div>' +
         '<div style="text-align:right;flex:none"><div class="tnum" style="font-weight:700;color:' + (low ? '#D97706' : '#059669') + '">' + qty + ' ' + esc(p.unit) + (low ? ' (LOW)' : '') + '</div><div class="tnum" style="font-size:0.75rem;color:var(--color-muted-fg)">Min: ' + threshold + '</div></div>' +
         '<div class="row-actions">' +
           '<button type="button" class="btn secondary action-menu-btn" title="Product actions" aria-label="Product actions" aria-haspopup="true" aria-expanded="false" onclick="toggleActionMenu(event, this)">' + ICON_MORE + '</button>' +
           '<div class="action-menu" role="menu">' +
             '<button type="button" role="menuitem" data-action="adjust" data-id="' + p.id + '" data-name="' + esc(p.name) + '" data-unit="' + esc(p.unit) + '" onclick="menuAdjust(this)">' + ICON_SCALE + ' Adjust stock</button>' +
             '<button type="button" role="menuitem" data-action="edit" onclick="menuEdit(' + p.id + ')">' + ICON_EDIT + ' Edit product</button>' +
+            '<button type="button" role="menuitem" data-action="labels" onclick="menuLabels(' + p.id + ')">' + ICON_BARCODE + ' Print labels</button>' +
             '<button type="button" role="menuitem" data-action="delete" data-id="' + p.id + '" data-name="' + esc(p.name) + '" onclick="menuDelete(this)">' + ICON_TRASH + ' Delete product</button>' +
           '</div>' +
         '</div>' +
@@ -4143,23 +5034,33 @@ window.adjustStock = (button) => {
 
 window.openEditProduct = async (id) => {
   try {
-    const products = await api('/api/products');
+    const products = await api('/api/products?include_inactive=1');
     const p = products.find(x => x.id === id);
     if (!p) { sMsg.textContent = 'Product not found'; sMsg.style.color = '#DC2626'; return; }
     eProductId.value = p.id;
     eSku.value = p.sku || '';
+    if (eBarcode) eBarcode.value = p.barcode || '';
     eName.value = p.name;
     eCategory.value = p.category || '';
-    eUnit.value = p.unit || 'piece';
-    ePurchasePrice.value = p.purchase_price || 0;
-    eSalePrice.value = p.sale_price || 0;
-    eLowStock.value = p.low_stock_threshold || 0;
+    const unitVal = p.unit || 'piece';
+    if (!Array.from(eUnit.options).some(o => o.value === unitVal)) {
+      const opt = document.createElement('option');
+      opt.value = unitVal;
+      opt.textContent = unitVal;
+      eUnit.appendChild(opt);
+    }
+    eUnit.value = unitVal;
+    ePurchasePrice.value = p.purchase_price ?? 0;
+    eSalePrice.value = p.sale_price ?? 0;
+    eLowStock.value = p.low_stock_threshold ?? 0;
     eHsn.value = p.hsn_code || '';
     eBin.value = p.bin_location || '';
     eActive.value = p.active ? '1' : '0';
     setProductIconPreview('eIcon', 'eIconPreview', p.icon || '');
     eMsg.textContent = '';
+    const wasStockOpen = stockPanel.style.display === 'block';
     closeAllPanels();
+    returnToStockPanel = wasStockOpen;
     editProductForm.style.display = 'block';
     eName.focus();
   } catch (e) {
@@ -4193,37 +5094,25 @@ window.deleteProduct = (id, name) => {
   });
 };
 
-on('eSaveBtn', 'onclick', async () => {
+editProductForm.onsubmit = async (e) => {
+  e.preventDefault();
   const id = parseInt(eProductId.value, 10);
-  const name = eName.value.trim();
-  if (!name) { eMsg.textContent = 'Name is required.'; eMsg.style.color = '#DC2626'; eName.focus(); return; }
-  const payload = {
-    sku: eSku.value.trim() || null,
-    name,
-    category: eCategory.value.trim() || null,
-    unit: eUnit.value,
-    purchase_price: ePurchasePrice.value || 0,
-    sale_price: eSalePrice.value || 0,
-    low_stock_threshold: eLowStock.value || 0,
-    hsn_code: eHsn.value.trim() || null,
-    bin_location: eBin.value.trim() || null,
-    icon: $('eIcon').value || null,
-    active: eActive.value === '1'
-  };
+  const payload = buildProductPayload('e', eMsg);
+  if (!payload) return;
   try {
     const row = await api('/api/products/' + id, { method: 'PUT', body: payload });
-    editProductForm.style.display = 'none';
-    loadStockPanel();
+    closeProductForm(editProductForm, eMsg);
     window.__products = await api('/api/products');
     renderProducts(window.__products);
     showToast('Product updated: ' + row.name, 'success');
-  } catch (e) {
-    eMsg.textContent = 'Error: ' + (e.message || e);
+  } catch (err) {
+    eMsg.textContent = 'Error: ' + (err.message || err);
     eMsg.style.color = '#DC2626';
   }
-});
+};
 
 on('sSearch', 'oninput', () => loadStockPanel());
+on('sShowInactive', 'onchange', () => loadStockPanel());
 on('sRefresh', 'onclick', () => loadStockPanel());
 
 load().catch(console.error);
@@ -4233,7 +5122,7 @@ load().catch(console.error);
 // quantity comes from the stock table; LEFT JOIN keeps products that have
 // no stock row yet visible with a zero quantity instead of undefined.
 const PRODUCT_SELECT = `
-  SELECT p.id, p.sku, p.name, p.category, p.unit_id, u.name AS unit,
+  SELECT p.id, p.sku, p.barcode, p.name, p.category, p.unit_id, u.name AS unit,
          p.purchase_price, p.sale_price, p.low_stock_threshold,
          p.hsn_code, p.bin_location, p.icon, p.active,
          COALESCE(s.quantity, 0) AS quantity
@@ -4277,6 +5166,11 @@ function startServer(cfg: FastBillConfig) {
       res.end(UPI_QRCODE_HTML);
       return;
     }
+    if (path === "/labels") {
+      res.writeHead(200, { "Content-Type": "text/html" });
+      res.end(LABELS_HTML);
+      return;
+    }
     if (path === "/app.js") {
       res.writeHead(200, { "Content-Type": "application/javascript", "Cache-Control": "no-store" });
       res.end(APP_JS);
@@ -4300,6 +5194,26 @@ function startServer(cfg: FastBillConfig) {
       } catch (e) {
         json(res, 400, { error: (e as Error).message });
       }
+      return;
+    }
+    if (path === "/api/barcodes/svg" && method === "POST") {
+      let body = "";
+      req.on("data", (c) => { body += c; });
+      req.on("end", () => {
+        try {
+          const parsed = JSON.parse(body || "{}");
+          const codes = Array.isArray(parsed.codes) ? parsed.codes : [];
+          const svgs: Record<string, { svg: string; format: string; normalized: string }> = {};
+          for (const raw of codes) {
+            const key = String(raw || "").trim();
+            if (!key || svgs[key]) continue;
+            svgs[key] = generateBarcodeSvg(key);
+          }
+          json(res, 200, { svgs });
+        } catch (e) {
+          json(res, 400, { error: (e as Error).message });
+        }
+      });
       return;
     }
     if (path === "/api/upi-display" && method === "GET") {
@@ -4543,16 +5457,37 @@ function startServer(cfg: FastBillConfig) {
       });
       return;
     }
+    if (path === "/api/products/next-barcode" && method === "GET") {
+      json(res, 200, { barcode: nextUniqueBarcode(database) });
+      return;
+    }
+    if (path === "/api/products/generate-barcodes" && method === "POST") {
+      const missing = database.prepare("SELECT id FROM products WHERE barcode IS NULL OR TRIM(barcode) = '' ORDER BY id").all() as Array<{ id: number }>;
+      const upd = database.prepare("UPDATE products SET barcode = ? WHERE id = ?");
+      const tx = database.transaction(() => {
+        for (const row of missing) {
+          upd.run(nextUniqueBarcode(database, row.id), row.id);
+        }
+      });
+      tx();
+      json(res, 200, { updated: missing.length });
+      return;
+    }
     if (path === "/api/products" && method === "GET") {
-      const search = url.searchParams.get("search") || "";
+      const search = (url.searchParams.get("search") || "").trim();
+      const includeInactive = url.searchParams.get("include_inactive") === "1";
+      const activeWhere = includeInactive ? "1 = 1" : "p.active = 1";
       let rows: any[];
       if (search) {
+        const like = `%${search}%`;
         rows = database.prepare(
-          PRODUCT_SELECT + " WHERE p.active = 1 AND (p.name LIKE ? OR p.sku LIKE ?) ORDER BY p.name LIMIT 50"
-        ).all(`%${search}%`, `%${search}%`);
+          PRODUCT_SELECT +
+          ` WHERE ${activeWhere} AND (p.name LIKE ? OR p.sku LIKE ? OR p.barcode LIKE ?)` +
+          " ORDER BY CASE WHEN LOWER(COALESCE(p.barcode, '')) = LOWER(?) OR LOWER(COALESCE(p.sku, '')) = LOWER(?) THEN 0 ELSE 1 END, p.name LIMIT 50"
+        ).all(like, like, like, search, search);
       } else {
         rows = database.prepare(
-          PRODUCT_SELECT + " WHERE p.active = 1 ORDER BY p.name LIMIT 200"
+          PRODUCT_SELECT + ` WHERE ${activeWhere} ORDER BY p.name LIMIT 200`
         ).all();
       }
       json(res, 200, rows);
@@ -4563,23 +5498,29 @@ function startServer(cfg: FastBillConfig) {
       req.on("data", (c) => { body += c; });
       req.on("end", () => {
         try {
-          const { sku, name, category, unit, purchase_price, sale_price, low_stock_threshold, hsn_code, bin_location, icon, initial_stock } = JSON.parse(body);
+          const { sku, barcode, name, category, unit, purchase_price, sale_price, low_stock_threshold, hsn_code, bin_location, icon, initial_stock } = JSON.parse(body);
           if (!name) {
             json(res, 400, { error: "name required" });
             return;
           }
+          const cleanSku = sku ? String(sku).trim() : null;
+          const cleanBarcode = barcode === false ? null : (barcode && String(barcode).trim() ? String(barcode).trim() : nextUniqueBarcode(database));
           const unitRow = database.prepare("SELECT id FROM units WHERE name = ?").get(unit || "piece") as any;
           if (!unitRow) {
             json(res, 400, { error: "unknown unit: " + (unit || "piece") });
             return;
           }
-          const info = database.prepare(
-            "INSERT OR IGNORE INTO products (sku, name, category, unit_id, purchase_price, sale_price, low_stock_threshold, hsn_code, bin_location, icon, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)"
-          ).run(sku || null, name, category || null, unitRow.id, Number(purchase_price) || 0, Number(sale_price) || 0, Number(low_stock_threshold) || 0, hsn_code || null, bin_location || null, icon || null);
-          if (info.changes === 0) {
+          if (cleanSku && database.prepare("SELECT 1 FROM products WHERE sku = ?").get(cleanSku)) {
             json(res, 409, { error: "product with this SKU already exists" });
             return;
           }
+          if (cleanBarcode && database.prepare("SELECT 1 FROM products WHERE barcode = ?").get(cleanBarcode)) {
+            json(res, 409, { error: "product with this barcode already exists" });
+            return;
+          }
+          const info = database.prepare(
+            "INSERT INTO products (sku, barcode, name, category, unit_id, purchase_price, sale_price, low_stock_threshold, hsn_code, bin_location, icon, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)"
+          ).run(cleanSku, cleanBarcode, name, category || null, unitRow.id, Number(purchase_price) || 0, Number(sale_price) || 0, Number(low_stock_threshold) || 0, hsn_code || null, bin_location || null, icon || null);
           const productId = info.lastInsertRowid as number;
           database.prepare("INSERT OR IGNORE INTO stock (product_id, quantity, updated_at) VALUES (?, ?, datetime('now'))")
             .run(productId, Number(initial_stock) || 0);
@@ -4588,7 +5529,8 @@ function startServer(cfg: FastBillConfig) {
           ).get(productId) as any;
           json(res, 201, row);
         } catch (e) {
-          json(res, 500, { error: (e as Error).message });
+          const msg = (e as Error).message || "failed to create product";
+          json(res, msg.includes("UNIQUE") ? 409 : 500, { error: msg });
         }
       });
       return;
@@ -4840,7 +5782,7 @@ function startServer(cfg: FastBillConfig) {
     }
     if (path === "/api/reports/low-stock" && method === "GET") {
       const rows = database.prepare(
-        "SELECT p.id, p.sku, p.name, u.name AS unit, s.quantity, p.low_stock_threshold FROM products p JOIN stock s ON p.id = s.product_id JOIN units u ON p.unit_id = u.id WHERE p.active = 1 AND s.quantity <= p.low_stock_threshold ORDER BY p.name"
+        "SELECT p.id, p.sku, p.barcode, p.name, u.name AS unit, s.quantity, p.low_stock_threshold FROM products p JOIN stock s ON p.id = s.product_id JOIN units u ON p.unit_id = u.id WHERE p.active = 1 AND s.quantity <= p.low_stock_threshold ORDER BY p.name"
       ).all() as any[];
       json(res, 200, rows);
       return;
@@ -4895,18 +5837,36 @@ function startServer(cfg: FastBillConfig) {
       req.on("data", (c) => { body += c; });
       req.on("end", () => {
         try {
-          const { name, category, unit, purchase_price, sale_price, low_stock_threshold, hsn_code, bin_location, icon, active } = JSON.parse(body);
+          const { sku, barcode, name, category, unit, purchase_price, sale_price, low_stock_threshold, hsn_code, bin_location, icon, active } = JSON.parse(body);
           const updates: string[] = [];
           const vals: any[] = [];
-          if (name !== undefined) { updates.push("name = ?"); vals.push(name); }
+          if (sku !== undefined) { updates.push("sku = ?"); vals.push(sku ? String(sku).trim() : null); }
+          if (barcode !== undefined) { updates.push("barcode = ?"); vals.push(barcode ? String(barcode).trim() : null); }
+          if (name !== undefined) {
+            const cleanName = String(name).trim();
+            if (!cleanName) { json(res, 400, { error: "name required" }); return; }
+            updates.push("name = ?");
+            vals.push(cleanName);
+          }
           if (category !== undefined) { updates.push("category = ?"); vals.push(category); }
           if (unit !== undefined) {
             const u = database.prepare("SELECT id FROM units WHERE name = ?").get(unit) as any;
-            if (u) { updates.push("unit_id = ?"); vals.push(u.id); }
+            if (!u) { json(res, 400, { error: "unknown unit: " + unit }); return; }
+            updates.push("unit_id = ?");
+            vals.push(u.id);
           }
-          if (purchase_price !== undefined) { updates.push("purchase_price = ?"); vals.push(Number(purchase_price)); }
-          if (sale_price !== undefined) { updates.push("sale_price = ?"); vals.push(Number(sale_price)); }
-          if (low_stock_threshold !== undefined) { updates.push("low_stock_threshold = ?"); vals.push(Number(low_stock_threshold)); }
+          for (const [col, val] of [
+            ["purchase_price", purchase_price],
+            ["sale_price", sale_price],
+            ["low_stock_threshold", low_stock_threshold],
+          ] as const) {
+            if (val !== undefined) {
+              const n = Number(val);
+              if (!Number.isFinite(n) || n < 0) { json(res, 400, { error: `${col} must be a non-negative number` }); return; }
+              updates.push(`${col} = ?`);
+              vals.push(n);
+            }
+          }
           if (hsn_code !== undefined) { updates.push("hsn_code = ?"); vals.push(hsn_code); }
           if (bin_location !== undefined) { updates.push("bin_location = ?"); vals.push(bin_location); }
           if (icon !== undefined) { updates.push("icon = ?"); vals.push(icon || null); }
@@ -4915,11 +5875,12 @@ function startServer(cfg: FastBillConfig) {
           vals.push(id);
           database.prepare("UPDATE products SET " + updates.join(", ") + " WHERE id = ?").run(...vals);
           const row = database.prepare(
-            "SELECT p.id, p.sku, p.name, p.category, u.name AS unit, p.purchase_price, p.sale_price, p.low_stock_threshold, p.hsn_code, p.bin_location, p.icon, p.active FROM products p JOIN units u ON p.unit_id = u.id WHERE p.id = ?"
+            PRODUCT_SELECT + " WHERE p.id = ?"
           ).get(id) as any;
           json(res, 200, row);
         } catch (e) {
-          json(res, 500, { error: (e as Error).message });
+          const msg = (e as Error).message || "failed to update product";
+          json(res, msg.includes("UNIQUE") ? 409 : 500, { error: msg });
         }
       });
       return;
@@ -5375,33 +6336,26 @@ function parseCsv(text: string): Array<Record<string, string>> {
   return rows;
 }
 
-function cmdImportCsv(filePath: string) {
-  if (!existsSync(filePath)) {
-    console.error("File not found: " + filePath);
-    process.exit(1);
-  }
-  const text = readFileSync(filePath, "utf8");
-  const rows = parseCsv(text);
-  if (rows.length === 0) {
-    console.log("No data rows found in CSV.");
-    return;
-  }
-  const database = openDb();
+function importProductsFromCsv(database: Database.Database, csvText: string): { imported: number; skipped: number; total: number } {
+  const rows = parseCsv(csvText);
+  if (rows.length === 0) return { imported: 0, skipped: 0, total: 0 };
   const unitMap: Record<string, number> = {};
   const unitRows = database.prepare("SELECT id, name FROM units").all() as Array<{ id: number; name: string }>;
   unitRows.forEach((u) => { unitMap[u.name.toLowerCase()] = u.id; });
   const insProduct = database.prepare(
-    "INSERT OR IGNORE INTO products (sku, name, category, unit_id, purchase_price, sale_price, low_stock_threshold, hsn_code, bin_location, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)"
+    "INSERT OR IGNORE INTO products (sku, barcode, name, category, unit_id, purchase_price, sale_price, low_stock_threshold, hsn_code, bin_location, icon, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)"
   );
   const insStock = database.prepare(
-    "INSERT OR IGNORE INTO stock (product_id, quantity, updated_at) VALUES (?, 0, datetime('now'))"
+    "INSERT OR IGNORE INTO stock (product_id, quantity, updated_at) VALUES (?, ?, datetime('now'))"
   );
   let imported = 0, skipped = 0;
   const tx = database.transaction(() => {
     rows.forEach((row) => {
       const unitId = unitMap[row.unit?.toLowerCase()] || unitMap["piece"] || 1;
+      const barcode = row.barcode ? row.barcode.trim() : nextUniqueBarcode(database);
       const result = insProduct.run(
         row.sku || null,
+        barcode,
         row.name || "Unnamed",
         row.category || null,
         unitId,
@@ -5409,10 +6363,11 @@ function cmdImportCsv(filePath: string) {
         Number(row.sale_price) || 0,
         Number(row.low_stock_threshold) || 0,
         row.hsn_code || null,
-        row.bin_location || null
+        row.bin_location || null,
+        row.icon || null
       );
       if (result.changes > 0) {
-        insStock.run(result.lastInsertRowid as number);
+        insStock.run(result.lastInsertRowid as number, Number(row.initial_stock) || 0);
         imported++;
       } else {
         skipped++;
@@ -5420,8 +6375,23 @@ function cmdImportCsv(filePath: string) {
     });
   });
   tx();
+  return { imported, skipped, total: rows.length };
+}
+
+function cmdImportCsv(filePath: string) {
+  if (!existsSync(filePath)) {
+    console.error("File not found: " + filePath);
+    process.exit(1);
+  }
+  const text = readFileSync(filePath, "utf8");
+  const database = openDb();
+  const res = importProductsFromCsv(database, text);
   closeDb();
-  console.log(`Imported ${imported} products, ${skipped} skipped (duplicate SKU or missing name).`);
+  if (res.total === 0) {
+    console.log("No data rows found in CSV.");
+    return;
+  }
+  console.log(`Imported ${res.imported} products, ${res.skipped} skipped (duplicate SKU/barcode or missing name).`);
 }
 
 async function apiImportCsv(req: any, res: any, database: any) {
@@ -5434,45 +6404,12 @@ async function apiImportCsv(req: any, res: any, database: any) {
         json(res, 400, { error: "csv field required" });
         return;
       }
-      const rows = parseCsv(csv);
-      if (rows.length === 0) {
+      const result = importProductsFromCsv(database, csv);
+      if (result.total === 0) {
         json(res, 400, { error: "no data rows" });
         return;
       }
-      const unitMap: Record<string, number> = {};
-      const unitRows2 = database.prepare("SELECT id, name FROM units").all() as Array<{ id: number; name: string }>;
-      unitRows2.forEach((u) => { unitMap[u.name.toLowerCase()] = u.id; });
-      const insProduct = database.prepare(
-        "INSERT OR IGNORE INTO products (sku, name, category, unit_id, purchase_price, sale_price, low_stock_threshold, hsn_code, bin_location, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)"
-      );
-      const insStock = database.prepare(
-        "INSERT OR IGNORE INTO stock (product_id, quantity, updated_at) VALUES (?, 0, datetime('now'))"
-      );
-      let imported = 0, skipped = 0;
-      const tx = database.transaction(() => {
-        rows.forEach((row: Record<string, string>) => {
-          const unitId = unitMap[row.unit?.toLowerCase()] || unitMap["piece"] || 1;
-          const result = insProduct.run(
-            row.sku || null,
-            row.name || "Unnamed",
-            row.category || null,
-            unitId,
-            Number(row.purchase_price) || 0,
-            Number(row.sale_price) || 0,
-            Number(row.low_stock_threshold) || 0,
-            row.hsn_code || null,
-            row.bin_location || null
-          );
-          if (result.changes > 0) {
-            insStock.run(result.lastInsertRowid as number);
-            imported++;
-          } else {
-            skipped++;
-          }
-        });
-      });
-      tx();
-      json(res, 200, { imported, skipped, total: rows.length });
+      json(res, 200, result);
     } catch (e) {
       json(res, 500, { error: (e as Error).message });
     }
