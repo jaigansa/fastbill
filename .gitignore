@@ -1,5 +1,4 @@
-node_modules/
-Tools/node_modules/
+Tools/target/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm

@@ -11,7 +11,7 @@
 #   ./fastbill-manage.sh dev                   # build + deploy + restart loop (development)
 #
 # Paths can be overridden with FASTBILL_BIN, FASTBILL_CONFIG, FASTBILL_DATA,
-# BUN_BIN. The database and config are never deleted by default.
+# CARGO_BIN. The database and config are never deleted by default.
 
 set -euo pipefail
 
@@ -30,7 +30,8 @@ DESKTOP="$HOME/.local/share/applications/fastbill.desktop"
 SKILL_LINK="$HOME/.claude/skills/FastBill"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 
-BUN_BIN="${BUN_BIN:-}"
+CARGO_BIN="${CARGO_BIN:-}"
+RELEASE_BIN="$TOOLS/target/release/fastbill"
 
 log() { printf '[fastbill] %s\n' "$*"; }
 die() { printf '[fastbill] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -44,22 +45,20 @@ has_flag() {
   return 1
 }
 
-resolve_bun() {
+resolve_cargo() {
   local candidate=""
-  if [ -n "$BUN_BIN" ]; then
-    if [[ "$BUN_BIN" != */* ]]; then
-      candidate="$(command -v "$BUN_BIN" 2>/dev/null || true)"
-    elif [ -x "$BUN_BIN" ]; then
-      candidate="$BUN_BIN"
+  if [ -n "$CARGO_BIN" ]; then
+    if [[ "$CARGO_BIN" != */* ]]; then
+      candidate="$(command -v "$CARGO_BIN" 2>/dev/null || true)"
+    elif [ -x "$CARGO_BIN" ]; then
+      candidate="$CARGO_BIN"
     fi
   else
     for candidate in \
-      "$(command -v bun 2>/dev/null || true)" \
-      "$HOME/.bun/bin/bun" \
-      "$HOME/.local/share/mise/shims/bun" \
-      "$HOME/.local/bin/bun" \
-      "/usr/local/bin/bun" \
-      "/usr/bin/bun"; do
+      "$(command -v cargo 2>/dev/null || true)" \
+      "$HOME/.cargo/bin/cargo" \
+      "/usr/local/bin/cargo" \
+      "/usr/bin/cargo"; do
       if [ -n "$candidate" ] && [ -x "$candidate" ]; then
         break
       fi
@@ -67,40 +66,17 @@ resolve_bun() {
     done
   fi
 
-  if [ -n "$candidate" ] && [[ "$candidate" == */mise/shims/bun ]] && command -v mise >/dev/null 2>&1; then
-    local real_mise_bun
-    real_mise_bun="$(mise which bun 2>/dev/null || true)"
-    [ -n "$real_mise_bun" ] && [ -x "$real_mise_bun" ] && candidate="$real_mise_bun"
-  fi
-
   if [ -n "$candidate" ] && [ -x "$candidate" ]; then
-    BUN_BIN="$(cd -- "$(dirname -- "$candidate")" && pwd)/$(basename -- "$candidate")"
-    export PATH="$(dirname "$BUN_BIN"):$PATH"
+    CARGO_BIN="$(cd -- "$(dirname -- "$candidate")" && pwd)/$(basename -- "$candidate")"
+    export PATH="$(dirname "$CARGO_BIN"):$PATH"
     return 0
   fi
   return 1
 }
 
-need_bun() {
-  resolve_bun && return 0
-  die "bun not found — install it with 'sudo pacman -S --needed bun' or 'curl -fsSL https://bun.sh/install | bash' (or set BUN_BIN)"
-}
-
-ensure_bun() {
-  resolve_bun && return 0
-
-  if command -v curl >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1; then
-    if has_flag "--yes" || { [ -t 0 ] && prompt_yes "bun is not installed. Install bun to ~/.bun/bin/bun now?"; }; then
-      log "installing bun via https://bun.sh/install"
-      if curl -fsSL https://bun.sh/install | bash; then
-        BUN_BIN=""
-        resolve_bun && return 0
-      fi
-      die "automatic bun installation failed — install manually with 'sudo pacman -S --needed bun' or 'curl -fsSL https://bun.sh/install | bash'"
-    fi
-  fi
-
-  die "bun not found — install it with 'sudo pacman -S --needed bun' or 'curl -fsSL https://bun.sh/install | bash' (or set BUN_BIN)"
+need_cargo() {
+  resolve_cargo && return 0
+  die "cargo not found — install Rust with 'sudo pacman -S --needed rust' (or set CARGO_BIN)"
 }
 
 init_systemd_env() {
@@ -146,23 +122,17 @@ confirm() {
 }
 
 build() {
-  ensure_bun
-  [ -f "$TOOLS/FastBillApp.ts" ] || die "source not found: $TOOLS/FastBillApp.ts"
-  if [ ! -d "$TOOLS/node_modules/serialport" ] || [ ! -d "$TOOLS/node_modules/commander" ] || \
-     [ "$TOOLS/package.json" -nt "$TOOLS/node_modules" ] || [ "$TOOLS/bun.lock" -nt "$TOOLS/node_modules" ]; then
-    log "installing dependencies"
-    (cd "$TOOLS" && "$BUN_BIN" install)
-    touch "$TOOLS/node_modules"
-  fi
-  log "building bundle"
-  (cd "$TOOLS" && "$BUN_BIN" run build)
-  [ -f "$TOOLS/dist/FastBillApp.js" ] || die "build produced no bundle"
+  need_cargo
+  [ -f "$TOOLS/Cargo.toml" ] || die "source not found: $TOOLS/Cargo.toml"
+  log "building release binary"
+  (cd "$TOOLS" && "$CARGO_BIN" build --release)
+  [ -x "$RELEASE_BIN" ] || die "build produced no binary at $RELEASE_BIN"
 }
 
 deploy_binary() {
   mkdir -p "$(dirname "$BIN")"
   backup "$BIN"
-  cp -- "$TOOLS/dist/FastBillApp.js" "$BIN"
+  cp -- "$RELEASE_BIN" "$BIN"
   chmod 755 "$BIN"
   log "installed binary at $BIN"
 }
@@ -216,7 +186,7 @@ init_db() {
     return 0
   fi
   log "initializing database"
-  "$BUN_BIN" "$BIN" init-db
+  "$BIN" init-db
 }
 
 write_units() {
@@ -228,11 +198,11 @@ Description=FastBill POS API and scale listener
 After=network.target
 
 [Service]
-ExecStart=$BUN_BIN $BIN serve
+ExecStart=$BIN serve
 Restart=on-failure
 RestartSec=5
 Environment=FASTBILL_CONFIG=$CONFIG
-Environment=PATH=$(dirname "$BUN_BIN"):/usr/bin:/bin
+Environment=PATH=/usr/bin:/bin
 
 [Install]
 WantedBy=default.target
@@ -262,9 +232,9 @@ Description=FastBill Daily Database Backup
 
 [Service]
 Type=oneshot
-ExecStart=$BUN_BIN $BIN backup
+ExecStart=$BIN backup
 Environment=FASTBILL_CONFIG=$CONFIG
-Environment=PATH=$(dirname "$BUN_BIN"):/usr/bin:/bin
+Environment=PATH=/usr/bin:/bin
 EOF
   backup "$SYSTEMD_DIR/$BACKUP_TIMER"
   cat > "$SYSTEMD_DIR/$BACKUP_TIMER" <<'EOF'
@@ -289,7 +259,7 @@ write_desktop() {
 Name=FastBill POS
 GenericName=Point of Sale Billing
 Comment=Hardware shop billing with weight scale support
-Exec=$BUN_BIN $BIN pos
+Exec=$BIN pos
 Icon=accessories-calculator
 Type=Application
 Categories=Office;Finance;Sales;
@@ -379,12 +349,12 @@ cmd_update() {
 
 cmd_build() {
   build
-  log "bundle: $TOOLS/dist/FastBillApp.js"
-  log "sha256: $(sha256sum "$TOOLS/dist/FastBillApp.js" | awk '{print $1}')"
+  log "binary: $RELEASE_BIN"
+  log "sha256: $(sha256sum "$RELEASE_BIN" | awk '{print $1}')"
 }
 
 cmd_deploy() {
-  [ -f "$TOOLS/dist/FastBillApp.js" ] || die "no bundle at $TOOLS/dist/FastBillApp.js — run '$0 build' first"
+  [ -x "$RELEASE_BIN" ] || die "no binary at $RELEASE_BIN — run '$0 build' first"
   deploy_binary
   if has_flag "--no-restart"; then
     log "skipped restart (--no-restart); run '$0 dev' or restart $UNIT manually"
@@ -435,13 +405,12 @@ cmd_remove() {
 }
 
 cmd_backup() {
-  need_bun
-  [ -f "$BIN" ] || die "binary not found at $BIN — run '$0 install' first"
+  [ -x "$BIN" ] || die "binary not found at $BIN — run '$0 install' first"
   local dest="${ARGS[1]:-}"
   if [ -n "$dest" ]; then
-    "$BUN_BIN" "$BIN" backup "$dest"
+    "$BIN" backup "$dest"
   else
-    "$BUN_BIN" "$BIN" backup
+    "$BIN" backup
   fi
 }
 
@@ -471,11 +440,11 @@ Commands:
   status                       show install state
 
 Development (only touches the bundle and deployed binary):
-  build                        compile FastBillApp.ts into Tools/dist/FastBillApp.js
-  deploy [--no-restart]        copy the existing bundle to the install path and restart
+  build                        compile Rust binary into Tools/target/release/fastbill
+  deploy [--no-restart]        copy the existing binary to the install path and restart
   dev                          build + deploy + restart in one fast cycle
 
-Environment overrides: FASTBILL_BIN, FASTBILL_CONFIG, FASTBILL_DATA, BUN_BIN
+Environment overrides: FASTBILL_BIN, FASTBILL_CONFIG, FASTBILL_DATA, CARGO_BIN
 EOF
 }
 

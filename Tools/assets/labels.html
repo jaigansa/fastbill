@@ -1,0 +1,971 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"><title>FastBill — Labels</title><style>
+:root {
+  --color-primary: #334155;
+  --color-primary-dark: #1E293B;
+  --color-on-primary: #FFFFFF;
+  --color-secondary: #475569;
+  --color-accent: #059669;
+  --color-accent-hover: #047857;
+  --color-accent-soft: #ECFDF5;
+  --color-accent-border: #A7F3D0;
+  --color-bg: #F8FAFC;
+  --color-fg: #0F172A;
+  --color-card: #FFFFFF;
+  --color-muted: #F1F5F9;
+  --color-muted-fg: #475569;
+  --color-border: #E2E8F0;
+  --color-destructive: #DC2626;
+  --color-destructive-bg: #FEE2E2;
+  --color-warning: #D97706;
+  --color-warning-bg: #FEF3C7;
+  --color-warning-fg: #92400E;
+  --color-success-fg: #065F46;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { overflow-x: hidden; scroll-padding-top: 72px; }
+body {
+  font-family: 'Rubik', 'Nunito Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  margin: 0;
+  padding: 0;
+  background: var(--color-bg);
+  color: var(--color-fg);
+  overflow-x: hidden;
+  max-width: 100vw;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+#app { max-width: none; width: 100%; margin: 0; padding: 0; }
+.tnum { font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+</style></head><body><div id="app">
+<style id="lDynamicPageStyle">@page { size: A4 portrait; margin: 0; }</style>
+<header class="topbar no-print">
+  <div class="topbar-left">
+    <div class="brand">
+      <h1>FastBill</h1>
+    </div>
+    <nav class="top-nav" aria-label="Primary">
+      <a href="/pos" class="nav-tab" id="lblNavPos" style="display:none">POS</a>
+      <a href="/stock" class="nav-tab">Stock</a>
+      <a href="/labels" class="nav-tab active">Labels</a>
+      <a href="/dashboard" class="nav-tab" id="lblNavDash" style="display:none">Dashboard</a>
+      <a href="/users" class="nav-tab" id="lblNavUsers" style="display:none">Users</a>
+    </nav>
+  </div>
+  <div class="topbar-right">
+    <button type="button" class="btn primary" id="lPrintBtn"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"></path><rect x="6" y="14" width="12" height="8" rx="1"></rect></svg> Print Sheet</button>
+    <div class="user-chip">
+      <span class="user-avatar" id="lblUserAvatar">A</span>
+      <span class="user-meta">
+        <span class="user-name" id="lblUserBadge">User</span>
+        <span class="user-role" id="lblUserRole"></span>
+      </span>
+      <button type="button" class="btn-logout" id="lblLogoutBtn" title="Sign out / Switch user" aria-label="Logout"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg></button>
+    </div>
+  </div>
+</header>
+
+<main class="labels-wrap">
+  <section class="labels-controls no-print" aria-label="Label sheet configuration and queue">
+    <div class="lcard">
+      <div class="lcard-hdr">
+        <h2>Sheet Layout</h2>
+        <div style="display:flex;gap:6px">
+          <button type="button" class="btn secondary sm" id="lTestBtn">Calibration Grid</button>
+          <button type="button" class="btn secondary sm" id="lClearBtn">Clear Queue</button>
+        </div>
+      </div>
+      <div class="lform-grid">
+        <div class="lfld span-2">
+          <label for="lPreset">Sticker Sheet Preset</label>
+          <select id="lPreset">
+            <option value="a4-3x8">A4 — 3 × 8 (24 stickers · 63.5 × 33.9 mm)</option>
+            <option value="a4-4x10">A4 — 4 × 10 (40 stickers · 48.5 × 25.4 mm)</option>
+            <option value="a4-3x10">A4 — 3 × 10 (30 stickers · 63.5 × 29.6 mm)</option>
+            <option value="a4-2x5">A4 — 2 × 5 (10 stickers · 99.1 × 57 mm)</option>
+            <option value="letter-3x10">Letter — 3 × 10 (30 stickers · 66.7 × 25.4 mm)</option>
+            <option value="custom">Custom Dimensions…</option>
+          </select>
+        </div>
+        <div class="lfld">
+          <label for="lSkip">Skip Slots (Sheet 1)</label>
+          <input id="lSkip" type="number" min="0" max="99" value="0">
+        </div>
+        <div class="lfld">
+          <label for="lPageSize">Paper Size</label>
+          <select id="lPageSize">
+            <option value="a4">A4 (210 × 297 mm)</option>
+            <option value="letter">Letter (215.9 × 279.4 mm)</option>
+          </select>
+        </div>
+        <div class="lfld span-2">
+          <label for="lCodeType">Label Code Type</label>
+          <select id="lCodeType">
+            <option value="barcode">Barcode (EAN-13 / Code 128)</option>
+            <option value="qr">QR Code (2D)</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="lCustomBox" class="lform-grid" style="margin-top:var(--space-2);display:none">
+        <div class="lfld"><label for="lCols">Columns</label><input id="lCols" type="number" min="1" max="8" value="3"></div>
+        <div class="lfld"><label for="lRows">Rows</label><input id="lRows" type="number" min="1" max="20" value="8"></div>
+        <div class="lfld"><label for="lPadTop">Top Margin (mm)</label><input id="lPadTop" type="number" step="0.5" min="0" max="40" value="12"></div>
+        <div class="lfld"><label for="lPadBottom">Bottom Margin (mm)</label><input id="lPadBottom" type="number" step="0.5" min="0" max="40" value="12"></div>
+        <div class="lfld"><label for="lPadX">Side Margin (mm)</label><input id="lPadX" type="number" step="0.5" min="0" max="40" value="7"></div>
+        <div class="lfld"><label for="lGapX">Col Gap (mm)</label><input id="lGapX" type="number" step="0.5" min="0" max="20" value="2.5"></div>
+        <div class="lfld"><label for="lGapY">Row Gap (mm)</label><input id="lGapY" type="number" step="0.5" min="0" max="20" value="2"></div>
+      </div>
+
+      <div class="lchecks">
+        <label class="lcheck"><input type="checkbox" id="lPrintBorders"> Print cut-guide borders</label>
+      </div>
+      <p class="lhint">In the print dialog, choose <strong>Scale: 100% (Actual size)</strong> and <strong>Margins: None</strong>.</p>
+    </div>
+
+    <div class="lcard">
+      <div class="lcard-hdr">
+        <h2>Sticker Queue</h2>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button type="button" class="btn secondary sm" id="lAddLowBtn">+ Low Stock</button>
+          <button type="button" class="btn secondary sm" id="lGenMissingBtn">Gen Missing Barcodes</button>
+        </div>
+      </div>
+      <div class="lsearch-wrap">
+        <input id="lSearch" placeholder="Search or scan product by name, SKU, barcode, bin…" autocomplete="off" aria-label="Search products for labels">
+        <div id="lSearchResults" class="lsearch-results" style="display:none"></div>
+      </div>
+      <div id="lQueueList" class="lqueue-list">
+        <div class="lqueue-empty">Search and add products above, or open from Stock / Purchase Bill.</div>
+      </div>
+      <div id="lSummary" class="lsummary">0 stickers queued</div>
+    </div>
+  </section>
+
+  <section class="labels-preview-pane" aria-label="Sticker sheet print preview">
+    <div class="lpreview-bar no-print">
+      <strong id="lPreviewTitle">Sheet Preview</strong>
+      <span id="lPreviewInfo" class="tnum"></span>
+    </div>
+    <div id="lSheetContainer" class="lsheet-container"></div>
+  </section>
+</main>
+
+<div id="lToastContainer" class="toast-container no-print" aria-live="polite" aria-atomic="true"></div>
+
+<style>
+.topbar {
+  display: flex; align-items: center; justify-content: space-between;
+  background: linear-gradient(180deg, #1E293B 0%, #334155 100%);
+  color: var(--color-on-primary);
+  padding: 8px 18px; min-height: 54px;
+  border-bottom: 1px solid rgba(255,255,255,0.08);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.14);
+  margin-bottom: var(--space-4); gap: var(--space-3); flex-wrap: wrap;
+  position: sticky; top: 0; z-index: 40;
+}
+.topbar-left { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.top-nav {
+  display: flex; align-items: center; gap: 4px;
+  background: rgba(15, 23, 42, 0.28);
+  padding: 3px; border-radius: 8px;
+  border: 1px solid rgba(255,255,255,0.08);
+}
+.nav-tab {
+  color: #CBD5E1; text-decoration: none; font-size: 13px; font-weight: 600;
+  padding: 5px 11px; border-radius: 6px; transition: background 0.12s, color 0.12s;
+}
+.nav-tab:hover { color: #fff; background: rgba(255,255,255,0.1); }
+.nav-tab.active { color: #fff; background: var(--color-accent); box-shadow: 0 1px 2px rgba(0,0,0,0.2); }
+.user-chip {
+  display: flex; align-items: center; gap: 8px;
+  background: rgba(15, 23, 42, 0.32);
+  border: 1px solid rgba(255,255,255,0.12);
+  padding: 3px 4px 3px 6px; border-radius: 999px;
+}
+.user-avatar {
+  width: 24px; height: 24px; border-radius: 50%;
+  background: var(--color-accent); color: #fff;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 700; text-transform: uppercase;
+}
+.user-meta { display: flex; flex-direction: column; line-height: 1.1; padding-right: 2px; }
+.user-name { font-size: 12px; font-weight: 600; color: #fff; }
+.user-role { font-size: 10px; color: #94A3B8; text-transform: uppercase; letter-spacing: 0.04em; }
+.btn-logout {
+  background: rgba(255,255,255,0.08); border: none; color: #E2E8F0;
+  width: 26px; height: 26px; border-radius: 50%; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  transition: background 0.12s, color 0.12s;
+}
+.btn-logout:hover { background: rgba(220, 38, 38, 0.85); color: #fff; }
+.brand { display: flex; align-items: center; gap: var(--space-2); }
+.brand h1 { margin: 0; font-size: 1.15rem; font-weight: 700; letter-spacing: -0.02em; }
+.tag {
+  font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
+  padding: 2px 8px; background: rgba(255,255,255,0.14); color: #E2E8F0; border-radius: var(--radius-sm);
+}
+.topbar-right { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 8px 14px; border-radius: var(--radius-sm); border: 1px solid transparent;
+  font-size: 0.875rem; font-weight: 600; cursor: pointer; text-decoration: none;
+  min-height: 40px; white-space: nowrap;
+}
+.btn.sm { min-height: 32px; padding: 4px 10px; font-size: 0.78rem; }
+.btn svg { width: 16px; height: 16px; flex: none; }
+.btn.primary { background: var(--color-accent); color: #fff; border-color: var(--color-accent); }
+.btn.primary:hover { background: var(--color-accent-hover); }
+.btn.secondary { background: var(--color-card); color: var(--color-fg); border-color: var(--color-border); }
+.btn.secondary:hover { background: var(--color-muted); }
+.btn.ghost { background: rgba(255,255,255,0.12); color: #fff; border-color: rgba(255,255,255,0.22); min-height: 36px; padding: 6px 12px; }
+.btn.ghost:hover { background: rgba(255,255,255,0.22); }
+.btn.danger-outline { background: #fff; color: var(--color-destructive); border-color: #FECACA; }
+.btn.danger-outline:hover { background: var(--color-destructive-bg); }
+
+.labels-wrap {
+  max-width: 1520px; margin: 0 auto; padding: 0 var(--space-4) var(--space-6);
+  display: grid; grid-template-columns: 420px minmax(0, 1fr); gap: var(--space-4); align-items: start;
+}
+@media (max-width: 980px) { .labels-wrap { grid-template-columns: 1fr; } }
+.labels-controls { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.lcard {
+  background: var(--color-card); border: 1px solid var(--color-border);
+  border-radius: var(--radius-md); padding: var(--space-4);
+}
+.lcard-hdr { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: var(--space-3); }
+.lcard-hdr h2 { margin: 0; font-size: 0.95rem; font-weight: 700; }
+.lform-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+.lfld { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.lfld.span-2 { grid-column: span 2; }
+.lfld label { font-size: 0.72rem; font-weight: 700; color: var(--color-muted-fg); text-transform: uppercase; letter-spacing: 0.03em; }
+.lfld input, .lfld select {
+  width: 100%; min-width: 0; padding: 7px 10px; border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm); font-size: 0.875rem; background: #fff; color: var(--color-fg); min-height: 38px;
+}
+.lchecks { display: flex; flex-wrap: wrap; gap: 12px; margin-top: var(--space-3); }
+.lcheck { display: inline-flex; align-items: center; gap: 6px; font-size: 0.82rem; font-weight: 600; color: var(--color-fg); cursor: pointer; }
+.lcheck input { width: 16px; height: 16px; accent-color: var(--color-accent); }
+.lhint { margin: var(--space-2) 0 0; font-size: 0.78rem; color: var(--color-muted-fg); }
+
+.lsearch-wrap { position: relative; margin-bottom: var(--space-2); }
+.lsearch-wrap input {
+  width: 100%; padding: 8px 12px; border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm); font-size: 0.88rem; min-height: 40px;
+}
+.lsearch-results {
+  position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 25;
+  background: #fff; border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.12); max-height: 240px; overflow-y: auto;
+}
+.lsearch-item {
+  width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  padding: 8px 10px; border: none; border-bottom: 1px solid var(--color-border);
+  background: #fff; text-align: left; cursor: pointer; font-size: 0.84rem;
+}
+.lsearch-item:last-child { border-bottom: none; }
+.lsearch-item:hover { background: var(--color-accent-soft); }
+
+.lqueue-list { border: 1px solid var(--color-border); border-radius: var(--radius-sm); max-height: 360px; overflow-y: auto; }
+.lqueue-empty { padding: 18px 12px; text-align: center; font-size: 0.84rem; color: var(--color-muted-fg); }
+.lqueue-row {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+  border-bottom: 1px solid var(--color-border);
+}
+.lqueue-row:last-child { border-bottom: none; }
+.lqueue-info { flex: 1; min-width: 0; }
+.lqueue-name { font-size: 0.85rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lqueue-sub { font-size: 0.74rem; color: var(--color-muted-fg); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.lqueue-warn { color: var(--color-warning-fg); font-weight: 700; }
+.lqueue-qty { width: 64px; padding: 5px 6px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); font-size: 0.85rem; text-align: center; min-height: 34px; }
+.lsummary { margin-top: var(--space-2); font-size: 0.82rem; font-weight: 600; color: var(--color-muted-fg); }
+
+.labels-preview-pane {
+  background: var(--color-muted); border: 1px solid var(--color-border);
+  border-radius: var(--radius-md); padding: var(--space-3); min-width: 0;
+}
+.lpreview-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--space-3); font-size: 0.85rem; color: var(--color-secondary); }
+.lsheet-container { display: flex; flex-direction: column; align-items: center; gap: var(--space-4); overflow-x: auto; }
+
+.sheet-page {
+  width: var(--page-w, 210mm);
+  height: var(--page-h, 297mm);
+  padding: var(--pad-top, 12mm) var(--pad-x, 7mm) var(--pad-bottom, 12mm);
+  background: #FFFFFF;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.12);
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--rows, 8), minmax(0, 1fr));
+  column-gap: var(--gap-x, 2.5mm);
+  row-gap: var(--gap-y, 2mm);
+  overflow: hidden;
+  flex: none;
+}
+
+.sticker-cell {
+  border: 1px dashed #CBD5E1;
+  border-radius: 2px;
+  padding: 1.8mm 2.2mm;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+  background: #FFFFFF;
+}
+.sticker-cell.blank { border-color: transparent; background: transparent; }
+.sticker-cell.calib {
+  border: 1px solid #334155;
+  align-items: center;
+  justify-content: center;
+  font-size: 8pt;
+  font-weight: 700;
+  color: #334155;
+}
+.st-name {
+  font-size: 7.8pt;
+  font-weight: 700;
+  line-height: 1.15;
+  color: #0F172A;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+.st-barcode {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.6mm 0;
+  overflow: hidden;
+}
+.st-barcode svg { width: 100%; height: 100%; max-height: 100%; display: block; }
+.st-nobarcode {
+  font-size: 7pt; color: #92400E; background: #FEF3C7;
+  padding: 2px 6px; border-radius: 3px; font-weight: 600;
+}
+.st-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  border-top: 0.25mm solid #E2E8F0;
+  padding-top: 0.6mm;
+}
+.st-price { font-size: 8.8pt; font-weight: 800; color: #0F172A; white-space: nowrap; }
+.st-right {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  font-size: 6.8pt;
+  font-weight: 600;
+  color: #334155;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.st-bin {
+  font-family: ui-monospace, monospace;
+  font-weight: 700;
+  color: #0F172A;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Redesigned QR label layout: full-width name + aligned 2-column body */
+.sticker-cell.qr-mode {
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 1mm;
+  padding: 1.8mm 2mm;
+}
+.sticker-cell.qr-mode .st-name {
+  width: 100%;
+  text-align: left;
+  border-bottom: 0.2mm solid #E2E8F0;
+  padding-bottom: 0.6mm;
+}
+.st-qr-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  gap: 2.2mm;
+}
+.st-qr-box {
+  flex: 0 0 auto;
+  width: min(38%, 24mm);
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #FFFFFF;
+  padding: 0.8mm;
+  overflow: hidden;
+}
+.st-qr-box svg {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.st-qr-info {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1.2mm;
+}
+.st-qr-price-row {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+.st-qr-price-row .st-price { font-size: 9.5pt; line-height: 1.1; }
+.st-qr-unit { font-size: 6.8pt; color: #475569; font-weight: 600; }
+.st-qr-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4mm;
+  border-top: 0.2mm solid #E2E8F0;
+  padding-top: 0.7mm;
+  min-width: 0;
+}
+.st-qr-code {
+  display: block;
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 6.2pt;
+  color: #334155;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.st-qr-foot .st-bin {
+  display: block;
+  width: 100%;
+  font-size: 6.2pt;
+  line-height: 1.15;
+}
+
+.toast-container { position: fixed; bottom: var(--space-4); right: var(--space-4); display: flex; flex-direction: column; gap: var(--space-2); z-index: 120; max-width: 360px; }
+.toast { padding: 10px 14px; border-radius: var(--radius-sm); font-size: 0.875rem; font-weight: 600; background: var(--color-primary-dark); color: #fff; }
+.toast.success { background: var(--color-accent-hover); }
+.toast.error { background: var(--color-destructive); }
+.toast.info { background: var(--color-primary-dark); }
+
+@media screen and (max-width: 1420px) {
+  .sheet-page { zoom: 0.80; }
+}
+@media screen and (max-width: 1200px) {
+  .sheet-page { zoom: 0.72; }
+}
+@media screen and (max-width: 640px) {
+  .sheet-page { zoom: 0.45; }
+}
+
+@media print {
+  body { background: #FFFFFF !important; margin: 0 !important; padding: 0 !important; }
+  .no-print { display: none !important; }
+  .labels-wrap { display: block !important; max-width: none !important; padding: 0 !important; margin: 0 !important; }
+  .labels-preview-pane { border: none !important; background: transparent !important; padding: 0 !important; margin: 0 !important; }
+  .lsheet-container { display: block !important; overflow: visible !important; }
+  .sheet-page {
+    zoom: 1 !important;
+    box-shadow: none !important;
+    margin: 0 !important;
+    height: calc(var(--page-h, 297mm) - 0.5mm) !important;
+    page-break-after: always;
+    break-after: page;
+  }
+  .sheet-page:last-child { page-break-after: auto; break-after: auto; }
+  body:not(.print-borders) .sticker-cell:not(.calib) { border-color: transparent !important; }
+  body.print-borders .sticker-cell:not(.blank) { border: 0.25mm dashed #94A3B8 !important; }
+}
+</style>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+const PRESETS = {
+  'a4-3x8':    { page: 'a4',     cols: 3, rows: 8,  padTop: 12,   padBottom: 12,   padX: 7,   gapX: 2.5, gapY: 2   },
+  'a4-4x10':   { page: 'a4',     cols: 4, rows: 10, padTop: 10,   padBottom: 10,   padX: 6,   gapX: 2,   gapY: 1.5 },
+  'a4-3x10':   { page: 'a4',     cols: 3, rows: 10, padTop: 8,    padBottom: 8,    padX: 7,   gapX: 2.5, gapY: 0   },
+  'a4-2x5':    { page: 'a4',     cols: 2, rows: 5,  padTop: 6,    padBottom: 6,    padX: 4.5, gapX: 2.5, gapY: 1   },
+  'letter-3x10': { page: 'letter', cols: 3, rows: 10, padTop: 12.7, padBottom: 12.7, padX: 4.8, gapX: 3.2, gapY: 0 }
+};
+
+let allProducts = [];
+let queue = []; // Array<{ product, qty }>
+let svgCache = Object.create(null);
+let calibrationMode = false;
+
+function showToast(msg, type = 'info') {
+  const c = $('lToastContainer');
+  if (!c) return;
+  const el = document.createElement('div');
+  el.className = 'toast ' + type;
+  el.textContent = msg;
+  c.appendChild(el);
+  setTimeout(() => el.remove(), 3200);
+}
+
+async function api(url, opts = {}) {
+  const r = await fetch(url, {
+    method: opts.method || 'GET',
+    headers: opts.body ? { 'Content-Type': 'application/json' } : undefined,
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+  return data;
+}
+
+function getLayoutConfig() {
+  const page = $('lPageSize').value === 'letter' ? 'letter' : 'a4';
+  const pageW = page === 'letter' ? 215.9 : 210;
+  const pageH = page === 'letter' ? 279.4 : 297;
+  const cols = Math.max(1, Math.min(8, parseInt($('lCols').value, 10) || 3));
+  const rows = Math.max(1, Math.min(20, parseInt($('lRows').value, 10) || 8));
+  const padTop = Math.max(0, parseFloat($('lPadTop').value) || 0);
+  const padBottom = Math.max(0, parseFloat($('lPadBottom').value) || 0);
+  const padX = Math.max(0, parseFloat($('lPadX').value) || 0);
+  const gapX = Math.max(0, parseFloat($('lGapX').value) || 0);
+  const gapY = Math.max(0, parseFloat($('lGapY').value) || 0);
+  const skip = Math.max(0, Math.min(cols * rows - 1, parseInt($('lSkip').value, 10) || 0));
+  return { page, pageW, pageH, cols, rows, padTop, padBottom, padX, gapX, gapY, skip };
+}
+
+function applyPreset(name) {
+  const p = PRESETS[name];
+  $('lCustomBox').style.display = name === 'custom' ? 'grid' : 'none';
+  if (p) {
+    $('lPageSize').value = p.page;
+    $('lCols').value = String(p.cols);
+    $('lRows').value = String(p.rows);
+    $('lPadTop').value = String(p.padTop);
+    $('lPadBottom').value = String(p.padBottom);
+    $('lPadX').value = String(p.padX);
+    $('lGapX').value = String(p.gapX);
+    $('lGapY').value = String(p.gapY);
+  }
+}
+
+function savePrefs() {
+  try {
+    localStorage.setItem('fastbill_label_prefs', JSON.stringify({
+      preset: $('lPreset').value,
+      page: $('lPageSize').value,
+      cols: $('lCols').value,
+      rows: $('lRows').value,
+      padTop: $('lPadTop').value,
+      padBottom: $('lPadBottom').value,
+      padX: $('lPadX').value,
+      gapX: $('lGapX').value,
+      gapY: $('lGapY').value,
+      printBorders: $('lPrintBorders').checked,
+      codeType: getCodeType()
+    }));
+  } catch {}
+}
+
+function loadPrefs() {
+  try {
+    const raw = localStorage.getItem('fastbill_label_prefs');
+    if (!raw) { applyPreset('a4-3x8'); return; }
+    const p = JSON.parse(raw);
+    if (p.preset && (PRESETS[p.preset] || p.preset === 'custom')) {
+      $('lPreset').value = p.preset;
+      applyPreset(p.preset);
+    }
+    if (p.preset === 'custom') {
+      if (p.page) $('lPageSize').value = p.page;
+      if (p.cols) $('lCols').value = p.cols;
+      if (p.rows) $('lRows').value = p.rows;
+      if (p.padTop != null) $('lPadTop').value = p.padTop;
+      if (p.padBottom != null) $('lPadBottom').value = p.padBottom;
+      if (p.padX != null) $('lPadX').value = p.padX;
+      if (p.gapX != null) $('lGapX').value = p.gapX;
+      if (p.gapY != null) $('lGapY').value = p.gapY;
+    }
+    $('lPrintBorders').checked = !!p.printBorders;
+    document.body.classList.toggle('print-borders', !!p.printBorders);
+    if (p.codeType && $('lCodeType')) $('lCodeType').value = p.codeType === 'qr' ? 'qr' : 'barcode';
+  } catch {
+    applyPreset('a4-3x8');
+  }
+}
+
+function productCode(prod) {
+  return (prod.barcode || '').trim() || (prod.sku || '').trim();
+}
+
+function getCodeType() {
+  return ($('lCodeType') && $('lCodeType').value === 'qr') ? 'qr' : 'barcode';
+}
+
+async function ensureBarcodesLoaded() {
+  const mode = getCodeType();
+  const missing = [];
+  for (const item of queue) {
+    const code = productCode(item.product);
+    if (code && !svgCache[mode + ':' + code]) missing.push(code);
+  }
+  if (missing.length === 0) return;
+  const res = await api('/api/barcodes/svg', { method: 'POST', body: { codes: missing, mode } });
+  const svgs = res && res.svgs ? res.svgs : {};
+  for (const [k, v] of Object.entries(svgs)) {
+    svgCache[mode + ':' + k] = v;
+  }
+}
+
+function renderQueue() {
+  const listEl = $('lQueueList');
+  if (queue.length === 0) {
+    listEl.innerHTML = '<div class="lqueue-empty">Search and add products above, or open from Stock / Purchase Bill.</div>';
+    $('lSummary').textContent = '0 stickers queued';
+    return;
+  }
+  listEl.innerHTML = queue.map((item, idx) => {
+    const p = item.product;
+    const code = productCode(p);
+    const binTxt = p.bin_location ? (' · Bin: ' + esc(p.bin_location)) : '';
+    const codeBadge = p.barcode
+      ? '<span class="tnum">' + esc(p.barcode) + '</span>'
+      : (p.sku
+        ? '<span class="tnum">SKU: ' + esc(p.sku) + '</span> <button type="button" class="btn secondary sm" onclick="genItemBarcode(' + idx + ')">Gen EAN-13</button>'
+        : '<span class="lqueue-warn">No barcode/SKU</span> <button type="button" class="btn secondary sm" onclick="genItemBarcode(' + idx + ')">Gen</button>');
+    return '<div class="lqueue-row">' +
+      '<div class="lqueue-info">' +
+        '<div class="lqueue-name">' + esc(p.name) + '</div>' +
+        '<div class="lqueue-sub"><span class="tnum">₹' + Number(p.sale_price || 0).toFixed(2) + '</span> · ' + esc(p.unit || 'piece') + binTxt + ' · ' + codeBadge + '</div>' +
+      '</div>' +
+      '<input type="number" class="lqueue-qty tnum" min="1" max="500" value="' + item.qty + '" aria-label="Sticker count for ' + esc(p.name) + '" onchange="setItemQty(' + idx + ', this.value)">' +
+      '<button type="button" class="btn danger-outline sm" aria-label="Remove ' + esc(p.name) + '" onclick="removeQueueItem(' + idx + ')">×</button>' +
+    '</div>';
+  }).join('');
+
+  const cfg = getLayoutConfig();
+  const perPage = cfg.cols * cfg.rows;
+  const totalStickers = queue.reduce((s, it) => s + it.qty, 0);
+  const totalCells = totalStickers + cfg.skip;
+  const pages = totalStickers > 0 ? Math.ceil(totalCells / perPage) : 0;
+  const rem = pages > 0 ? (pages * perPage - totalCells) : 0;
+  $('lSummary').textContent = totalStickers + ' sticker' + (totalStickers === 1 ? '' : 's') +
+    ' · ' + pages + ' ' + cfg.page.toUpperCase() + ' page' + (pages === 1 ? '' : 's') +
+    (pages > 0 ? (' (' + rem + ' empty slot' + (rem === 1 ? '' : 's') + ' on last page)') : '');
+}
+
+function buildStickerHtml(prod) {
+  const mode = getCodeType();
+  const code = productCode(prod);
+  const entry = code ? svgCache[mode + ':' + code] : null;
+  const binHtml = prod.bin_location ? '<span class="st-bin">' + esc(prod.bin_location) + '</span>' : '';
+
+  if (mode === 'qr') {
+    const qrInner = entry ? entry.svg : '<div class="st-nobarcode">No code</div>';
+    const codeLabel = esc((entry && entry.normalized) || code || '—');
+    return '<div class="sticker-cell qr-mode">' +
+      '<div class="st-name">' + esc(prod.name) + '</div>' +
+      '<div class="st-qr-body">' +
+        '<div class="st-qr-box">' + qrInner + '</div>' +
+        '<div class="st-qr-info">' +
+          '<div class="st-qr-price-row">' +
+            '<span class="st-price tnum">₹' + Number(prod.sale_price || 0).toFixed(2) + '</span>' +
+            '<span class="st-qr-unit">/ ' + esc(prod.unit || 'piece') + '</span>' +
+          '</div>' +
+          '<div class="st-qr-foot">' +
+            '<div class="st-qr-code tnum">' + codeLabel + '</div>' +
+            (prod.bin_location ? '<div class="st-bin">Bin: ' + esc(prod.bin_location) + '</div>' : '') +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  }
+
+  const bc = entry ? entry.svg : '<div class="st-nobarcode">No barcode</div>';
+  return '<div class="sticker-cell">' +
+    '<div class="st-name">' + esc(prod.name) + '</div>' +
+    '<div class="st-barcode">' + bc + '</div>' +
+    '<div class="st-meta">' +
+      '<span class="st-price tnum">₹' + Number(prod.sale_price || 0).toFixed(2) + '</span>' +
+      '<span class="st-right"><span class="st-unit">' + esc(prod.unit || 'piece') + '</span>' + (binHtml ? ' · ' + binHtml : '') + '</span>' +
+    '</div>' +
+  '</div>';
+}
+
+async function renderSheet() {
+  const cfg = getLayoutConfig();
+  const pageStyle = $('lDynamicPageStyle');
+  if (pageStyle) {
+    pageStyle.textContent = '@page { size: ' + (cfg.page === 'letter' ? 'letter' : 'A4') + ' portrait; margin: 0; }';
+  }
+  const perPage = cfg.cols * cfg.rows;
+  const cellW = ((cfg.pageW - cfg.padX * 2 - cfg.gapX * (cfg.cols - 1)) / cfg.cols).toFixed(1);
+  const cellH = ((cfg.pageH - cfg.padTop - cfg.padBottom - cfg.gapY * (cfg.rows - 1)) / cfg.rows).toFixed(1);
+  const styleVars =
+    '--page-w:' + cfg.pageW + 'mm;--page-h:' + cfg.pageH + 'mm;' +
+    '--pad-top:' + cfg.padTop + 'mm;--pad-bottom:' + cfg.padBottom + 'mm;--pad-x:' + cfg.padX + 'mm;' +
+    '--cols:' + cfg.cols + ';--rows:' + cfg.rows + ';--gap-x:' + cfg.gapX + 'mm;--gap-y:' + cfg.gapY + 'mm;';
+
+  const container = $('lSheetContainer');
+
+  if (calibrationMode) {
+    $('lPreviewTitle').textContent = 'Calibration Grid (1 Page)';
+    $('lPreviewInfo').textContent = cfg.page.toUpperCase() + ' · ' + cfg.cols + '×' + cfg.rows + ' (' + cellW + '×' + cellH + ' mm/cell)';
+    const cells = [];
+    for (let i = 0; i < perPage; i++) {
+      const r = Math.floor(i / cfg.cols) + 1;
+      const c = (i % cfg.cols) + 1;
+      cells.push('<div class="sticker-cell calib">#' + (i + 1) + ' (R' + r + '·C' + c + ')<br>' + cellW + '×' + cellH + 'mm</div>');
+    }
+    container.innerHTML = '<div class="sheet-page" style="' + styleVars + '">' + cells.join('') + '</div>';
+    return;
+  }
+
+  await ensureBarcodesLoaded();
+  const expanded = [];
+  for (let i = 0; i < cfg.skip; i++) expanded.push('<div class="sticker-cell blank"></div>');
+  for (const item of queue) {
+    const html = buildStickerHtml(item.product);
+    for (let k = 0; k < item.qty; k++) expanded.push(html);
+  }
+
+  if (queue.length === 0) {
+    $('lPreviewTitle').textContent = 'Sheet Preview';
+    $('lPreviewInfo').textContent = cfg.page.toUpperCase() + ' · ' + cfg.cols + '×' + cfg.rows + ' (' + cellW + '×' + cellH + ' mm/cell)';
+    const blanks = Array.from({ length: perPage }, () => '<div class="sticker-cell"></div>').join('');
+    container.innerHTML = '<div class="sheet-page" style="' + styleVars + '">' + blanks + '</div>';
+    return;
+  }
+
+  const pageCount = Math.ceil(expanded.length / perPage);
+  $('lPreviewTitle').textContent = 'Sheet Preview (' + pageCount + ' page' + (pageCount === 1 ? '' : 's') + ')';
+  $('lPreviewInfo').textContent = cfg.page.toUpperCase() + ' · ' + cfg.cols + '×' + cfg.rows + ' (' + cellW + '×' + cellH + ' mm/cell)';
+
+  const pagesHtml = [];
+  for (let p = 0; p < pageCount; p++) {
+    const slice = expanded.slice(p * perPage, (p + 1) * perPage);
+    while (slice.length < perPage) slice.push('<div class="sticker-cell blank"></div>');
+    pagesHtml.push('<div class="sheet-page" style="' + styleVars + '">' + slice.join('') + '</div>');
+  }
+  container.innerHTML = pagesHtml.join('');
+}
+
+async function refreshAll() {
+  renderQueue();
+  await renderSheet();
+}
+
+function addProductToQueue(prod, qty = 1) {
+  calibrationMode = false;
+  $('lTestBtn').textContent = 'Calibration Grid';
+  const existing = queue.find(it => it.product.id === prod.id);
+  if (existing) existing.qty += qty;
+  else queue.push({ product: prod, qty });
+  refreshAll().catch(e => showToast(e.message, 'error'));
+}
+
+window.setItemQty = (idx, val) => {
+  const n = Math.max(1, Math.min(500, parseInt(val, 10) || 1));
+  if (queue[idx]) queue[idx].qty = n;
+  refreshAll().catch(e => showToast(e.message, 'error'));
+};
+
+window.removeQueueItem = (idx) => {
+  queue.splice(idx, 1);
+  refreshAll().catch(e => showToast(e.message, 'error'));
+};
+
+window.genItemBarcode = async (idx) => {
+  const item = queue[idx];
+  if (!item) return;
+  try {
+    const res = await api('/api/products/next-barcode');
+    if (!res.barcode) return;
+    const updated = await api('/api/products/' + item.product.id, { method: 'PUT', body: { barcode: res.barcode } });
+    item.product = updated;
+    const found = allProducts.findIndex(p => p.id === updated.id);
+    if (found >= 0) allProducts[found] = updated;
+    await refreshAll();
+    showToast('Generated barcode ' + updated.barcode, 'success');
+  } catch (e) {
+    showToast('Failed: ' + e.message, 'error');
+  }
+};
+
+function renderSearchResults() {
+  const box = $('lSearchResults');
+  const q = ($('lSearch').value || '').trim().toLowerCase();
+  if (!q) { box.style.display = 'none'; box.innerHTML = ''; return; }
+  const hits = allProducts.filter(p =>
+    (p.name || '').toLowerCase().includes(q) ||
+    (p.sku || '').toLowerCase().includes(q) ||
+    (p.barcode || '').toLowerCase().includes(q) ||
+    (p.bin_location || '').toLowerCase().includes(q)
+  ).slice(0, 12);
+  if (hits.length === 0) {
+    box.innerHTML = '<div style="padding:10px;font-size:0.82rem;color:var(--color-muted-fg)">No matching products</div>';
+    box.style.display = 'block';
+    return;
+  }
+  box.innerHTML = hits.map(p =>
+    '<button type="button" class="lsearch-item" data-id="' + p.id + '">' +
+      '<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><strong>' + esc(p.name) + '</strong> <span style="color:var(--color-muted-fg);font-size:0.76rem">' + esc(p.barcode || p.sku || '') + (p.bin_location ? ' · ' + esc(p.bin_location) : '') + '</span></span>' +
+      '<span class="tnum" style="font-weight:700;flex:none">₹' + Number(p.sale_price || 0).toFixed(2) + ' / ' + esc(p.unit || 'piece') + '</span>' +
+    '</button>'
+  ).join('');
+  box.querySelectorAll('.lsearch-item').forEach(btn => {
+    btn.onclick = () => {
+      const id = Number(btn.dataset.id);
+      const prod = allProducts.find(x => x.id === id);
+      if (prod) addProductToQueue(prod, 1);
+      $('lSearch').value = '';
+      box.style.display = 'none';
+    };
+  });
+  box.style.display = 'block';
+}
+
+$('lSearch').addEventListener('input', renderSearchResults);
+$('lSearch').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  const q = ($('lSearch').value || '').trim().toLowerCase();
+  if (!q) return;
+  const exact = allProducts.find(p => (p.barcode || '').toLowerCase() === q || (p.sku || '').toLowerCase() === q);
+  if (exact) {
+    e.preventDefault();
+    addProductToQueue(exact, 1);
+    $('lSearch').value = '';
+    $('lSearchResults').style.display = 'none';
+  }
+});
+document.addEventListener('click', (e) => {
+  if (!e.target.closest || !e.target.closest('.lsearch-wrap')) $('lSearchResults').style.display = 'none';
+});
+
+$('lPreset').onchange = () => { applyPreset($('lPreset').value); savePrefs(); refreshAll().catch(console.error); };
+['lPageSize', 'lCols', 'lRows', 'lPadTop', 'lPadBottom', 'lPadX', 'lGapX', 'lGapY', 'lSkip'].forEach(id => {
+  $(id).addEventListener('change', () => {
+    if (id !== 'lSkip' && $('lPreset').value !== 'custom' && id !== 'lPageSize') $('lPreset').value = 'custom';
+    savePrefs();
+    refreshAll().catch(console.error);
+  });
+});
+$('lPrintBorders').onchange = () => {
+  document.body.classList.toggle('print-borders', $('lPrintBorders').checked);
+  savePrefs();
+};
+$('lTestBtn').onclick = () => {
+  calibrationMode = !calibrationMode;
+  $('lTestBtn').textContent = calibrationMode ? 'Back to Stickers' : 'Calibration Grid';
+  renderSheet().catch(console.error);
+};
+$('lClearBtn').onclick = () => { queue = []; calibrationMode = false; $('lTestBtn').textContent = 'Calibration Grid'; refreshAll().catch(console.error); };
+$('lPrintBtn').onclick = () => {
+  if (!calibrationMode && queue.length === 0) {
+    showToast('Add at least one product or use Calibration Grid first.', 'error');
+    return;
+  }
+  window.print();
+};
+
+$('lAddLowBtn').onclick = async () => {
+  try {
+    const low = await api('/api/reports/low-stock');
+    if (!low || low.length === 0) { showToast('No low stock items found.', 'info'); return; }
+    let added = 0;
+    for (const row of low) {
+      const prod = allProducts.find(p => p.id === row.id);
+      if (prod) { addProductToQueue(prod, 1); added++; }
+    }
+    showToast('Added ' + added + ' low-stock product(s).', 'success');
+  } catch (e) {
+    showToast('Failed: ' + e.message, 'error');
+  }
+};
+
+$('lGenMissingBtn').onclick = async () => {
+  const missing = queue.filter(it => !(it.product.barcode || '').trim());
+  if (missing.length === 0) { showToast('All queued products already have barcodes.', 'info'); return; }
+  try {
+    for (const it of missing) {
+      const res = await api('/api/products/next-barcode');
+      if (res.barcode) {
+        const updated = await api('/api/products/' + it.product.id, { method: 'PUT', body: { barcode: res.barcode } });
+        it.product = updated;
+        const idx = allProducts.findIndex(p => p.id === updated.id);
+        if (idx >= 0) allProducts[idx] = updated;
+      }
+    }
+    await refreshAll();
+    showToast('Generated barcodes for ' + missing.length + ' product(s).', 'success');
+  } catch (e) {
+    showToast('Failed: ' + e.message, 'error');
+  }
+};
+
+async function init() {
+  loadPrefs();
+  allProducts = await api('/api/products?include_inactive=1&limit=2000');
+  const params = new URLSearchParams(location.search);
+  const pid = Number(params.get('product') || 0);
+  const purId = Number(params.get('purchase') || 0);
+  if (pid > 0) {
+    const prod = allProducts.find(p => p.id === pid);
+    const qty = Math.max(1, parseInt(params.get('qty') || '1', 10) || 1);
+    if (prod) queue.push({ product: prod, qty });
+  } else if (purId > 0) {
+    const data = await api('/api/purchases/' + purId);
+    for (const it of (data.items || [])) {
+      const prod = allProducts.find(p => p.id === it.product_id);
+      if (prod) {
+        const qty = Math.max(1, Math.round(Number(it.quantity) || 1));
+        queue.push({ product: prod, qty });
+      }
+    }
+  }
+  await refreshAll();
+}
+if ($('lCodeType')) $('lCodeType').onchange = () => { savePrefs(); refreshAll().catch(console.error); };
+init().catch(e => showToast('Error loading labels: ' + e.message, 'error'));
+fetch('/api/auth/me').then(r => r.ok ? r.json() : null).then(me => {
+  if (!me) return;
+  document.getElementById('lblUserBadge').textContent = me.display_name;
+  document.getElementById('lblUserRole').textContent = me.role_label;
+  document.getElementById('lblUserAvatar').textContent = (me.display_name || 'U').charAt(0);
+  const isAdmin = me.role === 'admin';
+  document.getElementById('lblNavPos').style.display = isAdmin ? '' : 'none';
+  document.getElementById('lblNavDash').style.display = isAdmin ? '' : 'none';
+  document.getElementById('lblNavUsers').style.display = isAdmin ? '' : 'none';
+}).catch(() => {});
+document.getElementById('lblLogoutBtn').onclick = async () => { await fetch('/api/auth/logout', { method: 'POST' }); window.location.href = '/login'; };
+</script>
+</div></body></html>

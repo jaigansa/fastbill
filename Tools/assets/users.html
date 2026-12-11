@@ -1,0 +1,305 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"><title>FastBill — Users &amp; Roles</title><style>
+:root {
+  --color-primary: #334155;
+  --color-accent: #059669;
+  --color-accent-hover: #047857;
+  --color-bg: #F8FAFC;
+  --color-fg: #0F172A;
+  --color-card: #FFFFFF;
+  --color-muted: #F1F5F9;
+  --color-muted-fg: #475569;
+  --color-border: #E2E8F0;
+  --color-destructive: #DC2626;
+  --color-destructive-bg: #FEE2E2;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body {
+  font-family: 'Rubik', 'Nunito Sans', system-ui, -apple-system, sans-serif;
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-fg);
+}
+.topbar {
+  background: linear-gradient(180deg, #1E293B 0%, #334155 100%);
+  color: #fff;
+  padding: 8px 18px;
+  min-height: 54px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid rgba(255,255,255,0.08);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.14);
+}
+.topbar-left { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.top-nav {
+  display: flex; align-items: center; gap: 4px;
+  background: rgba(15, 23, 42, 0.28);
+  padding: 3px; border-radius: 8px;
+  border: 1px solid rgba(255,255,255,0.08);
+}
+.nav-tab {
+  color: #CBD5E1; text-decoration: none; font-size: 13px; font-weight: 600;
+  padding: 5px 11px; border-radius: 6px; transition: background 0.12s, color 0.12s;
+}
+.nav-tab:hover { color: #fff; background: rgba(255,255,255,0.1); }
+.nav-tab.active { color: #fff; background: var(--color-accent); box-shadow: 0 1px 2px rgba(0,0,0,0.2); }
+.user-chip {
+  display: flex; align-items: center; gap: 8px;
+  background: rgba(15, 23, 42, 0.32);
+  border: 1px solid rgba(255,255,255,0.12);
+  padding: 3px 4px 3px 6px; border-radius: 999px;
+}
+.user-avatar {
+  width: 24px; height: 24px; border-radius: 50%;
+  background: var(--color-accent); color: #fff;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 700; text-transform: uppercase;
+}
+.user-meta { display: flex; flex-direction: column; line-height: 1.1; padding-right: 2px; }
+.user-name { font-size: 12px; font-weight: 600; color: #fff; }
+.user-role { font-size: 10px; color: #94A3B8; text-transform: uppercase; letter-spacing: 0.04em; }
+.btn-logout {
+  background: rgba(255,255,255,0.08); border: none; color: #E2E8F0;
+  width: 26px; height: 26px; border-radius: 50%; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  transition: background 0.12s, color 0.12s;
+}
+.btn-logout:hover { background: rgba(220, 38, 38, 0.85); color: #fff; }
+.brand { display: flex; align-items: center; gap: 10px; }
+.brand h1 { margin: 0; font-size: 18px; }
+.tag { background: rgba(255,255,255,0.16); padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+.topbar-right { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--color-border); border-radius: 6px;
+  padding: 7px 12px; font-size: 13px; font-weight: 600;
+  cursor: pointer; text-decoration: none; background: #fff; color: var(--color-fg);
+}
+.btn.primary { background: var(--color-accent); color: #fff; border-color: var(--color-accent); }
+.btn.primary:hover { background: var(--color-accent-hover); }
+.btn.ghost { background: rgba(255,255,255,0.12); color: #fff; border-color: rgba(255,255,255,0.2); }
+.btn.sm { padding: 4px 9px; font-size: 12px; }
+.btn.danger { background: var(--color-destructive-bg); color: var(--color-destructive); border-color: #FCA5A5; }
+.wrap { max-width: 1050px; margin: 24px auto; padding: 0 20px; }
+.card { background: #fff; border: 1px solid var(--color-border); border-radius: 8px; overflow: hidden; }
+.card-head { padding: 14px 18px; border-bottom: 1px solid var(--color-border); display: flex; justify-content: space-between; align-items: center; }
+.card-head h2 { margin: 0; font-size: 16px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { padding: 10px 14px; text-align: left; border-bottom: 1px solid var(--color-border); }
+th { background: var(--color-muted); font-size: 12px; text-transform: uppercase; color: var(--color-muted-fg); }
+.badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--color-muted); color: var(--color-primary); }
+.badge.ok { background: #ECFDF5; color: #065F46; }
+.badge.off { background: var(--color-destructive-bg); color: var(--color-destructive); }
+.modal-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,.5); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 100; }
+.modal { background: #fff; border-radius: 8px; width: 100%; max-width: 440px; overflow: hidden; }
+.modal-head { padding: 14px 18px; border-bottom: 1px solid var(--color-border); display: flex; justify-content: space-between; align-items: center; }
+.modal-head h3 { margin: 0; font-size: 16px; }
+.modal-body { padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+.modal-foot { padding: 12px 18px; border-top: 1px solid var(--color-border); display: flex; justify-content: flex-end; gap: 8px; }
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field label { font-size: 12px; font-weight: 600; color: var(--color-primary); }
+input, select { border: 1px solid var(--color-border); border-radius: 6px; padding: 8px 10px; font-size: 13px; }
+.err { background: var(--color-destructive-bg); color: var(--color-destructive); padding: 8px 10px; border-radius: 6px; font-size: 12px; display: none; }
+</style></head><body>
+<header class="topbar">
+  <div class="topbar-left">
+    <div class="brand">
+      <h1>FastBill</h1>
+    </div>
+    <nav class="top-nav" aria-label="Primary">
+      <a href="/pos" class="nav-tab">POS</a>
+      <a href="/stock" class="nav-tab">Stock</a>
+      <a href="/labels" class="nav-tab">Labels</a>
+      <a href="/dashboard" class="nav-tab">Dashboard</a>
+      <a href="/users" class="nav-tab active">Users</a>
+    </nav>
+  </div>
+  <div class="topbar-right">
+    <div class="user-chip">
+      <span class="user-avatar">A</span>
+      <span class="user-meta">
+        <span class="user-name">Admin</span>
+        <span class="user-role">Admin</span>
+      </span>
+      <button type="button" class="btn-logout" onclick="logout()" title="Sign out / Switch user" aria-label="Logout"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg></button>
+    </div>
+  </div>
+</header>
+<main class="wrap">
+  <div class="card">
+    <div class="card-head">
+      <h2>Staff Accounts</h2>
+      <button type="button" class="btn primary" onclick="openAddUser()">+ Add User</button>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Username</th>
+          <th>Display Name</th>
+          <th>Role</th>
+          <th>Status</th>
+          <th>Created</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="usersTbody"></tbody>
+    </table>
+  </div>
+</main>
+
+<div class="modal-backdrop" id="userModal">
+  <div class="modal">
+    <div class="modal-head">
+      <h3 id="modalTitle">Add User</h3>
+      <button type="button" class="btn sm" onclick="closeModal()">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="err" id="errBox"></div>
+      <div class="field">
+        <label for="uUsername">Username</label>
+        <input type="text" id="uUsername" placeholder="e.g. ravi">
+      </div>
+      <div class="field">
+        <label for="uDisplay">Display Name</label>
+        <input type="text" id="uDisplay" placeholder="e.g. Ravi (Cashier)">
+      </div>
+      <div class="field">
+        <label for="uRole">Role</label>
+        <select id="uRole">
+          <option value="cashier">Cashier (POS only)</option>
+          <option value="stock_refiller">Stock Refiller (Add stock only)</option>
+          <option value="stock_manager">Stock Manager (Create, edit, delete stock)</option>
+          <option value="owner">Owner (Dashboard + Read-only POS/Stock)</option>
+          <option value="admin">Admin (Full access)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="uPin" id="pinLabel">PIN (4–12 chars)</label>
+        <input type="password" id="uPin" inputmode="numeric" placeholder="Enter PIN">
+      </div>
+      <div class="field" id="activeWrap" style="display:none;">
+        <label><input type="checkbox" id="uActive" checked> Active</label>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn" onclick="closeModal()">Cancel</button>
+      <button type="button" class="btn primary" onclick="saveUser()">Save</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const roleLabels = {
+  cashier: 'Cashier',
+  stock_refiller: 'Stock Refiller',
+  stock_manager: 'Stock Manager',
+  owner: 'Owner',
+  admin: 'Admin',
+};
+let users = [];
+let editingId = null;
+
+async function api(path, opts = {}) {
+  const o = { method: 'GET', headers: { 'Content-Type': 'application/json' }, ...opts };
+  if (o.body && typeof o.body !== 'string') o.body = JSON.stringify(o.body);
+  const r = await fetch(path, o);
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+  return d;
+}
+
+async function loadUsers() {
+  users = await api('/api/users');
+  const tbody = document.getElementById('usersTbody');
+  tbody.innerHTML = users.map(u => `
+    <tr>
+      <td><strong>${u.username}</strong></td>
+      <td>${u.display_name}</td>
+      <td><span class="badge">${roleLabels[u.role] || u.role}</span></td>
+      <td><span class="badge ${u.active ? 'ok' : 'off'}">${u.active ? 'Active' : 'Disabled'}</span></td>
+      <td>${(u.created_at || '').slice(0, 10)}</td>
+      <td>
+        <button type="button" class="btn sm" onclick="openEditUser(${u.id})">Edit</button>
+        ${u.username === 'admin' ? '' : `<button type="button" class="btn sm danger" onclick="delUser(${u.id})">Delete</button>`}
+      </td>
+    </tr>
+  `).join('');
+}
+
+function openAddUser() {
+  editingId = null;
+  document.getElementById('modalTitle').textContent = 'Add User';
+  document.getElementById('uUsername').disabled = false;
+  document.getElementById('uUsername').value = '';
+  document.getElementById('uDisplay').value = '';
+  document.getElementById('uRole').value = 'cashier';
+  document.getElementById('uPin').value = '';
+  document.getElementById('pinLabel').textContent = 'PIN (4–12 chars) *';
+  document.getElementById('activeWrap').style.display = 'none';
+  document.getElementById('errBox').style.display = 'none';
+  document.getElementById('userModal').style.display = 'flex';
+}
+
+function openEditUser(id) {
+  const u = users.find(x => x.id === id);
+  if (!u) return;
+  editingId = id;
+  document.getElementById('modalTitle').textContent = 'Edit User — ' + u.username;
+  document.getElementById('uUsername').disabled = true;
+  document.getElementById('uUsername').value = u.username;
+  document.getElementById('uDisplay').value = u.display_name;
+  document.getElementById('uRole').value = u.role;
+  document.getElementById('uPin').value = '';
+  document.getElementById('pinLabel').textContent = 'New PIN (leave blank to keep current)';
+  document.getElementById('uActive').checked = Boolean(u.active);
+  document.getElementById('activeWrap').style.display = 'block';
+  document.getElementById('errBox').style.display = 'none';
+  document.getElementById('userModal').style.display = 'flex';
+}
+
+function closeModal() { document.getElementById('userModal').style.display = 'none'; }
+
+async function saveUser() {
+  const errBox = document.getElementById('errBox');
+  errBox.style.display = 'none';
+  try {
+    const payload = {
+      username: document.getElementById('uUsername').value.trim(),
+      display_name: document.getElementById('uDisplay').value.trim(),
+      role: document.getElementById('uRole').value,
+      pin: document.getElementById('uPin').value,
+    };
+    if (editingId) {
+      payload.active = document.getElementById('uActive').checked;
+      if (!payload.pin) delete payload.pin;
+      await api(`/api/users/${editingId}`, { method: 'PUT', body: payload });
+    } else {
+      await api('/api/users', { method: 'POST', body: payload });
+    }
+    closeModal();
+    await loadUsers();
+  } catch (e) {
+    errBox.textContent = e.message;
+    errBox.style.display = 'block';
+  }
+}
+
+async function delUser(id) {
+  const u = users.find(x => x.id === id);
+  if (!u || !confirm(`Delete user "${u.username}"?`)) return;
+  try {
+    await api(`/api/users/${id}`, { method: 'DELETE' });
+    await loadUsers();
+  } catch (e) { alert(e.message); }
+}
+
+async function logout() {
+  await fetch('/api/auth/logout', { method: 'POST' });
+  window.location.href = '/login';
+}
+
+loadUsers().catch(console.error);
+</script>
+</body></html>

@@ -1,0 +1,893 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"><title>FastBill — Stock Maintenance</title><style>
+:root {
+  --color-primary: #334155;
+  --color-primary-dark: #1E293B;
+  --color-on-primary: #FFFFFF;
+  --color-secondary: #475569;
+  --color-accent: #059669;
+  --color-accent-hover: #047857;
+  --color-accent-soft: #ECFDF5;
+  --color-accent-border: #A7F3D0;
+  --color-bg: #F8FAFC;
+  --color-fg: #0F172A;
+  --color-card: #FFFFFF;
+  --color-muted: #F1F5F9;
+  --color-muted-fg: #475569;
+  --color-border: #E2E8F0;
+  --color-destructive: #DC2626;
+  --color-destructive-bg: #FEE2E2;
+  --color-warning: #D97706;
+  --color-warning-bg: #FEF3C7;
+  --color-warning-fg: #92400E;
+  --color-success-fg: #065F46;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { overflow-x: hidden; }
+body {
+  font-family: 'Rubik', 'Nunito Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  margin: 0;
+  padding: 0;
+  background: var(--color-bg);
+  color: var(--color-fg);
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+.tnum { font-variant-numeric: tabular-nums; }
+.topbar {
+  background: linear-gradient(180deg, #1E293B 0%, #334155 100%);
+  color: var(--color-on-primary);
+  padding: 8px 18px;
+  min-height: 54px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  border-bottom: 1px solid rgba(255,255,255,0.08);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.14);
+}
+.topbar-left { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.brand { display: flex; align-items: center; gap: var(--space-2); }
+.brand h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
+.top-nav {
+  display: flex; align-items: center; gap: 4px;
+  background: rgba(15, 23, 42, 0.28);
+  padding: 3px; border-radius: 8px;
+  border: 1px solid rgba(255,255,255,0.08);
+}
+.nav-tab {
+  color: #CBD5E1; text-decoration: none; font-size: 13px; font-weight: 600;
+  padding: 5px 11px; border-radius: 6px; transition: background 0.12s, color 0.12s;
+}
+.nav-tab:hover { color: #fff; background: rgba(255,255,255,0.1); }
+.nav-tab.active { color: #fff; background: var(--color-accent); box-shadow: 0 1px 2px rgba(0,0,0,0.2); }
+.topbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.user-chip {
+  display: flex; align-items: center; gap: 8px;
+  background: rgba(15, 23, 42, 0.32);
+  border: 1px solid rgba(255,255,255,0.12);
+  padding: 3px 4px 3px 6px; border-radius: 999px;
+}
+.user-avatar {
+  width: 24px; height: 24px; border-radius: 50%;
+  background: var(--color-accent); color: #fff;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 700; text-transform: uppercase;
+}
+.user-meta { display: flex; flex-direction: column; line-height: 1.1; padding-right: 2px; }
+.user-name { font-size: 12px; font-weight: 600; color: #fff; }
+.user-role { font-size: 10px; color: #94A3B8; text-transform: uppercase; letter-spacing: 0.04em; }
+.btn-logout {
+  background: rgba(255,255,255,0.08); border: none; color: #E2E8F0;
+  width: 26px; height: 26px; border-radius: 50%; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  transition: background 0.12s, color 0.12s;
+}
+.btn-logout:hover { background: rgba(220, 38, 38, 0.85); color: #fff; }
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  padding: 7px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+  background: var(--color-card);
+  color: var(--color-fg);
+  border-color: var(--color-border);
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+.btn:hover { background: var(--color-muted); }
+.btn.primary { background: var(--color-accent); color: #fff; border-color: var(--color-accent); }
+.btn.primary:hover { background: var(--color-accent-hover); }
+.btn.ghost { background: rgba(255, 255, 255, 0.12); color: #fff; border-color: rgba(255, 255, 255, 0.2); }
+.btn.ghost:hover { background: rgba(255, 255, 255, 0.22); }
+.btn.sm { padding: 4px 9px; font-size: 12px; }
+.btn.icon-btn { padding: 6px; width: 30px; height: 30px; justify-content: center; }
+.btn.danger { background: var(--color-destructive-bg); color: var(--color-destructive); border-color: #FCA5A5; }
+.btn.danger:hover { background: #FECACA; }
+.btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.btn:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.topbar .btn:focus-visible { outline-color: #fff; }
+
+.wrap { max-width: 1440px; margin: 0 auto; padding: var(--space-5); display: flex; flex-direction: column; gap: var(--space-5); }
+.kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: var(--space-4); }
+.kpi-card {
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+}
+.kpi-label { font-size: 12px; font-weight: 600; color: var(--color-muted-fg); text-transform: uppercase; letter-spacing: 0.04em; }
+.kpi-value { font-size: 26px; font-weight: 700; margin-top: 4px; color: var(--color-fg); }
+.kpi-sub { font-size: 12px; color: var(--color-muted-fg); margin-top: 4px; }
+
+.card {
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.toolbar {
+  padding: var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+  background: #FCFDFE;
+}
+.toolbar-left { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; flex: 1; min-width: 280px; }
+.toolbar-right { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+input[type="text"], input[type="number"], input[type="search"], select {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: 7px 10px;
+  font-size: 13px;
+  background: #fff;
+  color: var(--color-fg);
+}
+.search-input { min-width: 240px; flex: 1; max-width: 360px; }
+.check-label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--color-muted-fg); cursor: pointer; user-select: none; }
+
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--color-border); vertical-align: middle; }
+th { background: var(--color-muted); font-weight: 600; color: var(--color-secondary); font-size: 12px; text-transform: uppercase; letter-spacing: 0.03em; white-space: nowrap; }
+tbody tr:hover { background: #F8FAFC; }
+tbody tr.inactive-row { opacity: 0.6; }
+
+.badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.badge.ok { background: var(--color-accent-soft); color: var(--color-success-fg); border: 1px solid var(--color-accent-border); }
+.badge.low { background: var(--color-warning-bg); color: var(--color-warning-fg); border: 1px solid #FDE68A; }
+.badge.out { background: var(--color-destructive-bg); color: var(--color-destructive); border: 1px solid #FCA5A5; }
+.badge.cat { background: var(--color-muted); color: var(--color-secondary); border: 1px solid var(--color-border); }
+
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; }
+.muted { color: var(--color-muted-fg); font-size: 12px; }
+.actions-cell { display: flex; gap: 6px; flex-wrap: nowrap; }
+
+.section-head {
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.section-head h2 { margin: 0; font-size: 15px; font-weight: 700; }
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.5);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  z-index: 100;
+}
+.modal {
+  background: var(--color-card);
+  border-radius: var(--radius-md);
+  width: 100%;
+  max-width: 560px;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 20px 25px -5px rgba(15, 23, 42, 0.2);
+}
+.modal-head {
+  padding: var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.modal-head h3 { margin: 0; font-size: 16px; }
+.modal-body { padding: var(--space-4); overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-3); }
+.modal-foot { padding: var(--space-3) var(--space-4); border-top: 1px solid var(--color-border); display: flex; justify-content: flex-end; gap: var(--space-2); }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field.full { grid-column: 1 / -1; }
+.field label { font-size: 12px; font-weight: 600; color: var(--color-secondary); }
+.field-row { display: flex; gap: 6px; }
+.field-row input { flex: 1; }
+.err-box {
+  background: var(--color-destructive-bg);
+  color: var(--color-destructive);
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  display: none;
+}
+
+.toast {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  background: var(--color-primary-dark);
+  color: #fff;
+  padding: 10px 16px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: 0 10px 15px -3px rgba(15, 23, 42, 0.2);
+  z-index: 200;
+  display: none;
+}
+.toast.ok { background: var(--color-accent); }
+.toast.err { background: var(--color-destructive); }
+</style></head><body>
+
+<header class="topbar">
+  <div class="topbar-left">
+    <div class="brand">
+      <h1 id="shopName">FastBill</h1>
+    </div>
+    <nav class="top-nav" aria-label="Primary">
+      <a href="/pos" class="nav-tab" id="navPos">POS</a>
+      <a href="/stock" class="nav-tab active">Stock</a>
+      <a href="/labels" class="nav-tab" id="navLabels">Labels</a>
+      <a href="/dashboard" class="nav-tab" id="navDashboard">Dashboard</a>
+      <a href="/users" class="nav-tab" id="navUsers" style="display:none">Users</a>
+    </nav>
+  </div>
+  <div class="topbar-right">
+    <button type="button" class="btn ghost" id="importCsvBtn">Import CSV</button>
+    <input type="file" id="csvFileInput" accept=".csv,text/csv" style="display:none">
+    <button type="button" class="btn ghost" id="exportCsvBtn">Export CSV</button>
+    <div class="user-chip">
+      <span class="user-avatar" id="userAvatar">A</span>
+      <span class="user-meta">
+        <span class="user-name" id="userBadge">User</span>
+        <span class="user-role" id="userRole"></span>
+      </span>
+      <button type="button" class="btn-logout" id="logoutBtn" title="Sign out / Switch user" aria-label="Logout"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg></button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="kpi-row">
+    <div class="kpi-card">
+      <div class="kpi-label">Active SKUs</div>
+      <div class="kpi-value tnum" id="kpiActive">0</div>
+      <div class="kpi-sub" id="kpiCategories">0 categories</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Inventory Cost Value</div>
+      <div class="kpi-value tnum" id="kpiCostVal">₹0.00</div>
+      <div class="kpi-sub" id="kpiUnitsTotal">0 total units</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Retail Stock Value</div>
+      <div class="kpi-value tnum" id="kpiRetailVal">₹0.00</div>
+      <div class="kpi-sub">At current sale prices</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Restock Alerts</div>
+      <div class="kpi-value tnum" id="kpiLowCount">0</div>
+      <div class="kpi-sub" id="kpiOutCount">0 out of stock</div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="toolbar">
+      <div class="toolbar-left">
+        <input type="search" id="searchInput" class="search-input" placeholder="Search name, SKU, barcode, bin, HSN...">
+        <select id="categoryFilter"><option value="">All Categories</option></select>
+        <select id="statusFilter">
+          <option value="all">All Stock Status</option>
+          <option value="low">Low Stock</option>
+          <option value="out">Out of Stock</option>
+          <option value="ok">Healthy Stock</option>
+        </select>
+        <label class="check-label"><input type="checkbox" id="showInactive"> Show inactive</label>
+      </div>
+      <div class="toolbar-right">
+        <span class="muted tnum" id="countLabel">0 items</span>
+        <button type="button" class="btn primary" id="addProductBtn">+ Add Product</button>
+        <button type="button" class="btn" id="refreshBtn">Refresh</button>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>SKU / Barcode</th>
+            <th>Product</th>
+            <th>Bin</th>
+            <th>HSN</th>
+            <th>Unit</th>
+            <th>Buy / Sell</th>
+            <th>Stock</th>
+            <th>Min</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="stockTbody">
+          <tr><td colspan="9" class="muted" style="text-align:center;padding:28px;">Loading stock...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="section-head">
+      <h2>Recent Stock Movements</h2>
+      <span class="muted">Latest 30 adjustments, purchases &amp; sales</span>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Product</th>
+            <th>SKU</th>
+            <th>Change</th>
+            <th>Reason</th>
+            <th>Ref</th>
+          </tr>
+        </thead>
+        <tbody id="movementsTbody">
+          <tr><td colspan="6" class="muted" style="text-align:center;padding:20px;">Loading movements...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<!-- Adjust Stock Modal -->
+<div class="modal-backdrop" id="adjustBackdrop">
+  <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <h3 id="adjTitle">Adjust Stock</h3>
+      <button type="button" class="btn sm" onclick="closeAdjustModal()">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="err-box" id="adjErr"></div>
+      <div id="adjProdInfo" class="muted"></div>
+      <div class="form-grid">
+        <div class="field">
+          <label for="adjMode">Action</label>
+          <select id="adjMode">
+            <option value="add">Add Stock (+)</option>
+            <option value="remove">Remove Stock (-)</option>
+            <option value="set">Set Exact Quantity (=)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="adjQty">Quantity</label>
+          <input type="number" id="adjQty" step="any" min="0" value="0">
+        </div>
+        <div class="field">
+          <label for="adjReason">Reason</label>
+          <select id="adjReason">
+            <option value="restock">Restock / Purchase</option>
+            <option value="audit">Stock Audit / Count</option>
+            <option value="damage">Damage / Scrap</option>
+            <option value="return">Customer Return</option>
+            <option value="correction">Manual Correction</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="adjRef">Reference / Note (optional)</label>
+          <input type="text" id="adjRef" placeholder="e.g. Bill #124">
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn" onclick="closeAdjustModal()">Cancel</button>
+      <button type="button" class="btn primary" id="adjSaveBtn">Apply Adjustment</button>
+    </div>
+  </div>
+</div>
+
+<!-- Add / Edit Product Modal -->
+<div class="modal-backdrop" id="prodBackdrop">
+  <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <h3 id="prodModalTitle">Add Product</h3>
+      <button type="button" class="btn sm" onclick="closeProdModal()">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="err-box" id="prodErr"></div>
+      <div class="form-grid">
+        <div class="field full">
+          <label for="pName">Product Name *</label>
+          <input type="text" id="pName" placeholder="e.g. Hex Bolt HT 8.8 M8 x 40mm">
+        </div>
+        <div class="field">
+          <label for="pSku">SKU</label>
+          <input type="text" id="pSku" placeholder="e.g. FB-HB8-M8X40">
+        </div>
+        <div class="field">
+          <label for="pBarcode">Barcode</label>
+          <div class="field-row">
+            <input type="text" id="pBarcode" placeholder="Auto EAN-13 if blank">
+            <button type="button" class="btn sm" id="nextBarcodeBtn">Next</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="pCategory">Category</label>
+          <input type="text" id="pCategory" placeholder="e.g. Hex Bolts">
+        </div>
+        <div class="field">
+          <label for="pUnit">Unit</label>
+          <select id="pUnit">
+            <option value="piece">piece</option>
+            <option value="kg">kg</option>
+            <option value="gram">gram</option>
+            <option value="liter">liter</option>
+            <option value="meter">meter</option>
+            <option value="packet">packet</option>
+            <option value="box">box</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="pPurchase">Purchase Price (₹)</label>
+          <input type="number" id="pPurchase" step="0.01" min="0" value="0">
+        </div>
+        <div class="field">
+          <label for="pSale">Sale Price (₹)</label>
+          <input type="number" id="pSale" step="0.01" min="0" value="0">
+        </div>
+        <div class="field">
+          <label for="pLow">Low Stock Threshold</label>
+          <input type="number" id="pLow" step="any" min="0" value="10">
+        </div>
+        <div class="field" id="pInitStockWrap">
+          <label for="pInitStock">Initial Stock</label>
+          <input type="number" id="pInitStock" step="any" min="0" value="0">
+        </div>
+        <div class="field">
+          <label for="pBin">Bin Location</label>
+          <input type="text" id="pBin" placeholder="e.g. A1-05">
+        </div>
+        <div class="field">
+          <label for="pHsn">HSN Code</label>
+          <input type="text" id="pHsn" placeholder="e.g. 7318">
+        </div>
+        <div class="field full" id="pActiveWrap" style="display:none;">
+          <label class="check-label"><input type="checkbox" id="pActive" checked> Active (visible in POS)</label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn" onclick="closeProdModal()">Cancel</button>
+      <button type="button" class="btn primary" id="prodSaveBtn">Save Product</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+let allProducts = [];
+let editingId = null;
+let adjustTarget = null;
+let currentUser = null;
+
+function esc(s) {
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function fmtMoney(n) { return '₹' + Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function fmtQty(n) {
+  const num = Number(n || 0);
+  return Number.isInteger(num) ? String(num) : num.toFixed(2);
+}
+
+function showToast(msg, type = 'ok') {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.className = 'toast ' + type;
+  el.style.display = 'block';
+  clearTimeout(window.__toastT);
+  window.__toastT = setTimeout(() => { el.style.display = 'none'; }, 3200);
+}
+
+async function api(path, opts = {}) {
+  const o = { method: 'GET', headers: { 'Content-Type': 'application/json' }, ...opts };
+  if (o.body && typeof o.body !== 'string') o.body = JSON.stringify(o.body);
+  const r = await fetch(path, o);
+  const txt = await r.text();
+  let data = null;
+  try { data = txt ? JSON.parse(txt) : null; } catch { data = { error: txt }; }
+  if (!r.ok) throw new Error((data && data.error) || ('HTTP ' + r.status));
+  return data;
+}
+
+async function loadAll() {
+  const includeInactive = document.getElementById('showInactive').checked ? '1' : '0';
+  const [me, shop, products, summary] = await Promise.all([
+    api('/api/auth/me'),
+    api('/api/shop'),
+    api(`/api/products?include_inactive=${includeInactive}&limit=2000`),
+    api('/api/stock/summary'),
+  ]);
+  currentUser = me;
+  applyRoleUi(me);
+  document.getElementById('shopName').textContent = shop.shop_name || 'FastBill';
+  allProducts = Array.isArray(products) ? products : [];
+  populateCategories(allProducts);
+  renderKpis(summary.kpis || {});
+  renderMovements(summary.movements || []);
+  renderTable();
+}
+
+function applyRoleUi(me) {
+  const r = me.role;
+  document.getElementById('userBadge').textContent = me.display_name;
+  document.getElementById('userRole').textContent = me.role_label;
+  document.getElementById('userAvatar').textContent = (me.display_name || 'U').charAt(0);
+  const canManage = r === 'stock_manager' || r === 'admin';
+  const canAdjust = r === 'stock_refiller' || canManage;
+  const isOwner = r === 'owner';
+  const isAdmin = r === 'admin';
+
+  document.getElementById('importCsvBtn').style.display = canManage ? '' : 'none';
+  document.getElementById('addProductBtn').style.display = canManage ? '' : 'none';
+  document.getElementById('navLabels').style.display = canManage ? '' : 'none';
+  document.getElementById('navDashboard').style.display = (isOwner || isAdmin) ? '' : 'none';
+  document.getElementById('navPos').style.display = (r === 'cashier' || isOwner || isAdmin) ? '' : 'none';
+  document.getElementById('navUsers').style.display = isAdmin ? '' : 'none';
+
+  const modeSel = document.getElementById('adjMode');
+  if (r === 'stock_refiller') {
+    modeSel.value = 'add';
+    modeSel.disabled = true;
+    document.getElementById('adjReason').value = 'restock';
+  } else {
+    modeSel.disabled = false;
+  }
+  window.__canAdjustStock = canAdjust;
+  window.__canManageProducts = canManage;
+}
+
+function populateCategories(products) {
+  const sel = document.getElementById('categoryFilter');
+  const prev = sel.value;
+  const cats = [...new Set(products.map(p => (p.category || '').trim()).filter(Boolean))].sort();
+  sel.innerHTML = '<option value="">All Categories</option>' + cats.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+  if (cats.includes(prev)) sel.value = prev;
+}
+
+function renderKpis(k) {
+  document.getElementById('kpiActive').textContent = k.active_skus ?? 0;
+  document.getElementById('kpiCategories').textContent = `${k.categories ?? 0} categories (${k.total_skus ?? 0} total)`;
+  document.getElementById('kpiCostVal').textContent = fmtMoney(k.cost_value || 0);
+  document.getElementById('kpiUnitsTotal').textContent = `${fmtQty(k.total_units || 0)} units in stock`;
+  document.getElementById('kpiRetailVal').textContent = fmtMoney(k.retail_value || 0);
+  document.getElementById('kpiLowCount').textContent = k.low_stock_count ?? 0;
+  document.getElementById('kpiOutCount').textContent = `${k.out_of_stock_count ?? 0} out of stock`;
+}
+
+function getFilteredProducts() {
+  const q = document.getElementById('searchInput').value.trim().toLowerCase();
+  const cat = document.getElementById('categoryFilter').value;
+  const st = document.getElementById('statusFilter').value;
+  return allProducts.filter(p => {
+    if (cat && (p.category || '').trim() !== cat) return false;
+    const qty = Number(p.quantity || 0);
+    const min = Number(p.low_stock_threshold || 0);
+    if (st === 'out' && qty > 0) return false;
+    if (st === 'low' && !(qty <= min)) return false;
+    if (st === 'ok' && qty <= min) return false;
+    if (q) {
+      const hay = [p.name, p.sku, p.barcode, p.bin_location, p.hsn_code, p.category].join(' ').toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+function renderTable() {
+  const rows = getFilteredProducts();
+  document.getElementById('countLabel').textContent = `${rows.length} of ${allProducts.length} items`;
+  const tbody = document.getElementById('stockTbody');
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="9" class="muted" style="text-align:center;padding:28px;">No matching products. Try clearing filters or adding a product.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.map(p => {
+    const qty = Number(p.quantity || 0);
+    const min = Number(p.low_stock_threshold || 0);
+    let badgeClass = 'ok', badgeText = `${fmtQty(qty)} ${esc(p.unit)}`;
+    if (qty <= 0) { badgeClass = 'out'; badgeText = `0 ${esc(p.unit)} (Out)`; }
+    else if (qty <= min) { badgeClass = 'low'; badgeText = `${fmtQty(qty)} ${esc(p.unit)} (Low)`; }
+    return `<tr class="${p.active ? '' : 'inactive-row'}">
+      <td class="mono"><div>${esc(p.sku || '—')}</div><div class="muted">${esc(p.barcode || '')}</div></td>
+      <td>
+        <div style="font-weight:600;">${esc(p.name)}${p.active ? '' : ' <span class="badge cat">Inactive</span>'}</div>
+        ${p.category ? `<span class="badge cat">${esc(p.category)}</span>` : ''}
+      </td>
+      <td class="mono">${esc(p.bin_location || '—')}</td>
+      <td class="mono">${esc(p.hsn_code || '—')}</td>
+      <td>${esc(p.unit)}</td>
+      <td class="tnum"><div class="muted">Buy: ${fmtMoney(p.purchase_price)}</div><div style="font-weight:600;">Sell: ${fmtMoney(p.sale_price)}</div></td>
+      <td class="tnum"><span class="badge ${badgeClass}">${badgeText}</span></td>
+      <td class="tnum muted">${fmtQty(min)}</td>
+      <td>
+        <div class="actions-cell">
+          ${window.__canAdjustStock ? `<button type="button" class="btn icon-btn primary" onclick="openAdjustModal(${p.id})" title="Add / Adjust stock" aria-label="Adjust stock ${esc(p.name)}"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg></button>` : '<span class="muted">View only</span>'}
+          ${window.__canManageProducts ? `<a href="/labels?product=${p.id}" class="btn icon-btn" title="Print label" aria-label="Print label ${esc(p.name)}"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5v14"/><path d="M8 5v14"/><path d="M12 5v14"/><path d="M17 5v14"/><path d="M21 5v14"/></svg></a>
+          <button type="button" class="btn icon-btn" onclick="openEditModal(${p.id})" title="Edit product" aria-label="Edit ${esc(p.name)}"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg></button>
+          <button type="button" class="btn icon-btn danger" onclick="deleteProduct(${p.id})" title="Delete product" aria-label="Delete ${esc(p.name)}"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg></button>` : ''}
+        </div>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+function renderMovements(list) {
+  const tbody = document.getElementById('movementsTbody');
+  if (!list.length) {
+    tbody.innerHTML = '<tr><td colspan="6" class="muted" style="text-align:center;padding:20px;">No stock movements recorded yet.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = list.map(m => {
+    const chg = Number(m.change_qty || 0);
+    const sign = chg > 0 ? '+' : '';
+    const color = chg > 0 ? 'var(--color-success-fg)' : 'var(--color-destructive)';
+    return `<tr>
+      <td class="mono muted">${esc((m.created_at || '').slice(0, 16))}</td>
+      <td>${esc(m.product_name || 'Unknown')}</td>
+      <td class="mono muted">${esc(m.sku || '—')}</td>
+      <td class="tnum" style="font-weight:700;color:${color}">${sign}${fmtQty(chg)} ${esc(m.unit || '')}</td>
+      <td><span class="badge cat">${esc(m.reason)}</span></td>
+      <td class="mono muted">${esc(m.reference_id || '—')}</td>
+    </tr>`;
+  }).join('');
+}
+
+// --- Adjust Stock Modal ---
+function openAdjustModal(id) {
+  const p = allProducts.find(x => x.id === id);
+  if (!p) return;
+  adjustTarget = p;
+  document.getElementById('adjTitle').textContent = 'Adjust Stock — ' + p.name;
+  document.getElementById('adjProdInfo').textContent = `Current stock: ${fmtQty(p.quantity)} ${p.unit} (SKU: ${p.sku || '—'}, Bin: ${p.bin_location || '—'})`;
+  document.getElementById('adjMode').value = 'add';
+  document.getElementById('adjQty').value = '';
+  document.getElementById('adjReason').value = 'restock';
+  document.getElementById('adjRef').value = '';
+  document.getElementById('adjErr').style.display = 'none';
+  document.getElementById('adjustBackdrop').style.display = 'flex';
+  document.getElementById('adjQty').focus();
+}
+function closeAdjustModal() {
+  document.getElementById('adjustBackdrop').style.display = 'none';
+  adjustTarget = null;
+}
+document.getElementById('adjSaveBtn').onclick = async () => {
+  if (!adjustTarget) return;
+  const errEl = document.getElementById('adjErr');
+  errEl.style.display = 'none';
+  const mode = document.getElementById('adjMode').value;
+  const rawQty = Number(document.getElementById('adjQty').value);
+  const reason = document.getElementById('adjReason').value;
+  const ref = document.getElementById('adjRef').value.trim();
+  if (!Number.isFinite(rawQty) || rawQty < 0) {
+    errEl.textContent = 'Enter a valid non-negative quantity.';
+    errEl.style.display = 'block';
+    return;
+  }
+  let changeQty = 0;
+  if (mode === 'add') changeQty = rawQty;
+  else if (mode === 'remove') changeQty = -rawQty;
+  else if (mode === 'set') changeQty = rawQty - Number(adjustTarget.quantity || 0);
+  if (changeQty === 0) {
+    errEl.textContent = 'Quantity change is 0 — nothing to adjust.';
+    errEl.style.display = 'block';
+    return;
+  }
+  try {
+    await api('/api/stock/adjust', {
+      method: 'POST',
+      body: { product_id: adjustTarget.id, change_qty: changeQty, reason, reference_id: ref || null },
+    });
+    closeAdjustModal();
+    showToast('Stock updated');
+    await loadAll();
+  } catch (e) {
+    errEl.textContent = e.message;
+    errEl.style.display = 'block';
+  }
+};
+
+// --- Add / Edit Product Modal ---
+function openAddModal() {
+  editingId = null;
+  document.getElementById('prodModalTitle').textContent = 'Add Product';
+  document.getElementById('pName').value = '';
+  document.getElementById('pSku').value = '';
+  document.getElementById('pBarcode').value = '';
+  document.getElementById('pCategory').value = '';
+  document.getElementById('pUnit').value = 'piece';
+  document.getElementById('pPurchase').value = '0';
+  document.getElementById('pSale').value = '0';
+  document.getElementById('pLow').value = '10';
+  document.getElementById('pInitStock').value = '0';
+  document.getElementById('pBin').value = '';
+  document.getElementById('pHsn').value = '7318';
+  document.getElementById('pInitStockWrap').style.display = 'flex';
+  document.getElementById('pActiveWrap').style.display = 'none';
+  document.getElementById('prodErr').style.display = 'none';
+  document.getElementById('prodBackdrop').style.display = 'flex';
+  document.getElementById('pName').focus();
+}
+function openEditModal(id) {
+  const p = allProducts.find(x => x.id === id);
+  if (!p) return;
+  editingId = id;
+  document.getElementById('prodModalTitle').textContent = 'Edit Product';
+  document.getElementById('pName').value = p.name || '';
+  document.getElementById('pSku').value = p.sku || '';
+  document.getElementById('pBarcode').value = p.barcode || '';
+  document.getElementById('pCategory').value = p.category || '';
+  document.getElementById('pUnit').value = p.unit || 'piece';
+  document.getElementById('pPurchase').value = p.purchase_price ?? 0;
+  document.getElementById('pSale').value = p.sale_price ?? 0;
+  document.getElementById('pLow').value = p.low_stock_threshold ?? 0;
+  document.getElementById('pBin').value = p.bin_location || '';
+  document.getElementById('pHsn').value = p.hsn_code || '';
+  document.getElementById('pActive').checked = Boolean(p.active);
+  document.getElementById('pInitStockWrap').style.display = 'none';
+  document.getElementById('pActiveWrap').style.display = 'block';
+  document.getElementById('prodErr').style.display = 'none';
+  document.getElementById('prodBackdrop').style.display = 'flex';
+}
+function closeProdModal() {
+  document.getElementById('prodBackdrop').style.display = 'none';
+  editingId = null;
+}
+
+async function deleteProduct(id) {
+  const p = allProducts.find(x => x.id === id);
+  if (!p) return;
+  if (!confirm(`Delete "${p.name}"? This cannot be undone.`)) return;
+  try {
+    await api(`/api/products/${id}`, { method: 'DELETE' });
+    showToast('Product deleted');
+    await loadAll();
+  } catch (e) {
+    showToast(e.message, 'err');
+  }
+}
+
+document.getElementById('nextBarcodeBtn').onclick = async () => {
+  try {
+    const res = await api('/api/products/next-barcode');
+    document.getElementById('pBarcode').value = res.barcode || '';
+  } catch (e) { showToast(e.message, 'err'); }
+};
+
+document.getElementById('prodSaveBtn').onclick = async () => {
+  const errEl = document.getElementById('prodErr');
+  errEl.style.display = 'none';
+  const name = document.getElementById('pName').value.trim();
+  if (!name) {
+    errEl.textContent = 'Product name is required.';
+    errEl.style.display = 'block';
+    return;
+  }
+  const payload = {
+    name,
+    sku: document.getElementById('pSku').value.trim() || null,
+    barcode: document.getElementById('pBarcode').value.trim() || null,
+    category: document.getElementById('pCategory').value.trim() || null,
+    unit: document.getElementById('pUnit').value,
+    purchase_price: Number(document.getElementById('pPurchase').value) || 0,
+    sale_price: Number(document.getElementById('pSale').value) || 0,
+    low_stock_threshold: Number(document.getElementById('pLow').value) || 0,
+    bin_location: document.getElementById('pBin').value.trim() || null,
+    hsn_code: document.getElementById('pHsn').value.trim() || null,
+  };
+  try {
+    if (editingId) {
+      payload.active = document.getElementById('pActive').checked;
+      await api(`/api/products/${editingId}`, { method: 'PUT', body: payload });
+      showToast('Product updated');
+    } else {
+      payload.initial_stock = Number(document.getElementById('pInitStock').value) || 0;
+      await api('/api/products', { method: 'POST', body: payload });
+      showToast('Product added');
+    }
+    closeProdModal();
+    await loadAll();
+  } catch (e) {
+    errEl.textContent = e.message;
+    errEl.style.display = 'block';
+  }
+};
+
+// --- CSV Import / Export ---
+document.getElementById('importCsvBtn').onclick = () => document.getElementById('csvFileInput').click();
+document.getElementById('csvFileInput').onchange = async (ev) => {
+  const file = ev.target.files[0];
+  ev.target.value = '';
+  if (!file) return;
+  try {
+    const csv = await file.text();
+    const res = await api('/api/import/csv', { method: 'POST', body: { csv } });
+    showToast(`CSV imported: ${res.imported} added, ${res.skipped} skipped`);
+    await loadAll();
+  } catch (e) {
+    showToast(e.message, 'err');
+  }
+};
+
+document.getElementById('exportCsvBtn').onclick = () => {
+  const headers = ['sku', 'barcode', 'name', 'category', 'unit', 'purchase_price', 'sale_price', 'low_stock_threshold', 'hsn_code', 'bin_location', 'initial_stock'];
+  const lines = [headers.join(',')];
+  for (const p of allProducts) {
+    lines.push([
+      p.sku || '', p.barcode || '', (p.name || '').replace(/,/g, ' '), (p.category || '').replace(/,/g, ' '),
+      p.unit || 'piece', p.purchase_price ?? 0, p.sale_price ?? 0, p.low_stock_threshold ?? 0,
+      p.hsn_code || '', p.bin_location || '', p.quantity ?? 0
+    ].join(','));
+  }
+  const blob = new Blob([lines.join('\n') + '\n'], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `fastbill-stock-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+};
+
+document.getElementById('addProductBtn').onclick = openAddModal;
+document.getElementById('refreshBtn').onclick = () => loadAll().catch(e => showToast(e.message, 'err'));
+document.getElementById('searchInput').oninput = renderTable;
+document.getElementById('categoryFilter').onchange = renderTable;
+document.getElementById('statusFilter').onchange = renderTable;
+document.getElementById('showInactive').onchange = () => loadAll().catch(e => showToast(e.message, 'err'));
+document.getElementById('logoutBtn').onclick = async () => {
+  await fetch('/api/auth/logout', { method: 'POST' });
+  window.location.href = '/login';
+};
+
+loadAll().catch(e => showToast(e.message, 'err'));
+</script>
+</body></html>

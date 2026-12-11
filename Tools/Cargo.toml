@@ -1,0 +1,23 @@
+[package]
+name = "fastbill"
+version = "1.0.0"
+edition = "2021"
+description = "FastBill — local-first POS, inventory & customer management for Arch Linux"
+
+[[bin]]
+name = "fastbill"
+path = "src/main.rs"
+
+[dependencies]
+axum = "0.8"
+chrono = "0.4"
+clap = { version = "4", features = ["derive"] }
+hex = "0.4"
+qrcode = "0.14"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serialport = "4"
+sha2 = "0.10"
+tokio = { version = "1", features = ["full"] }
+urlencoding = "2"

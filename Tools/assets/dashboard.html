@@ -1,0 +1,515 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"><title>FastBill POS</title><style>
+:root {
+  --color-primary: #334155;
+  --color-primary-dark: #1E293B;
+  --color-on-primary: #FFFFFF;
+  --color-secondary: #475569;
+  --color-accent: #059669;
+  --color-accent-hover: #047857;
+  --color-accent-soft: #ECFDF5;
+  --color-accent-border: #A7F3D0;
+  --color-bg: #F8FAFC;
+  --color-fg: #0F172A;
+  --color-card: #FFFFFF;
+  --color-muted: #F1F5F9;
+  --color-muted-fg: #475569;
+  --color-border: #E2E8F0;
+  --color-destructive: #DC2626;
+  --color-destructive-bg: #FEE2E2;
+  --color-warning: #D97706;
+  --color-warning-bg: #FEF3C7;
+  --color-warning-fg: #92400E;
+  --color-success-fg: #065F46;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { overflow-x: hidden; scroll-padding-top: 72px; }
+body {
+  font-family: 'Rubik', 'Nunito Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  margin: 0;
+  padding: 0;
+  background: var(--color-bg);
+  color: var(--color-fg);
+  overflow-x: hidden;
+  max-width: 100vw;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+#app { max-width: none; width: 100%; margin: 0; padding: 0; }
+.tnum { font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+</style></head><body><div id="app">
+<header class="topbar">
+  <div class="topbar-left">
+    <div class="brand">
+      <h1 id="shopName">FastBill</h1>
+    </div>
+    <nav class="top-nav" aria-label="Primary">
+      <a href="/pos" class="nav-tab">POS</a>
+      <a href="/stock" class="nav-tab">Stock</a>
+      <a href="/labels" class="nav-tab" id="dashNavLabels" style="display:none">Labels</a>
+      <a href="/dashboard" class="nav-tab active">Dashboard</a>
+      <a href="/users" class="nav-tab" id="dashNavUsers" style="display:none">Users</a>
+    </nav>
+  </div>
+  <div class="topbar-right">
+    <button type="button" class="btn ghost" id="backupBtn" title="Save local database backup">Backup DB</button>
+    <a href="/api/backup/download" class="btn ghost" title="Download SQLite database snapshot">Download DB</a>
+    <div class="user-chip">
+      <span class="user-avatar" id="dashUserAvatar">A</span>
+      <span class="user-meta">
+        <span class="user-name" id="dashUserBadge">User</span>
+        <span class="user-role" id="dashUserRole"></span>
+      </span>
+      <button type="button" class="btn-logout" id="dashLogoutBtn" title="Sign out / Switch user" aria-label="Logout"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg></button>
+    </div>
+  </div>
+</header>
+<main class="dashboard-wrap">
+  <div class="alert-row" id="alert-row" style="display:none" role="alert">
+    <div class="alert alert-warning"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg> <div><strong>Low Stock:</strong> <span id="alert-msg"></span></div></div>
+  </div>
+  <div class="kpi-row">
+    <div class="kpi-card">
+      <div class="kpi-label">Today's Sales</div>
+      <div class="kpi-value tnum" id="today-sales">₹0.00</div>
+      <div class="kpi-delta" id="today-count">0 sales</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Low Stock Alerts</div>
+      <div class="kpi-value tnum" id="low-stock-count">0</div>
+      <div class="kpi-delta" id="low-stock-label">items need restock</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Customer Dues</div>
+      <div class="kpi-value tnum" id="customer-dues-total">₹0.00</div>
+      <div class="kpi-delta" id="customer-dues-count">0 customers</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Avg Order Value</div>
+      <div class="kpi-value tnum" id="avg-order">₹0.00</div>
+      <div class="kpi-delta" id="avg-order-label">per transaction</div>
+    </div>
+  </div>
+  <div class="chart-row">
+    <div class="card chart-card">
+      <div class="card-header">
+        <h3>Sales Trend (Today)</h3>
+        <span class="badge" id="chart-badge">—</span>
+      </div>
+      <div class="chart-body" id="sales-chart">Loading chart…</div>
+    </div>
+    <div class="card table-card">
+      <div class="card-header">
+        <h3>Recent Sales</h3>
+        <span class="badge" id="recent-count-badge">0</span>
+      </div>
+      <div class="table-wrap" id="recent-sales-wrap">Loading…</div>
+    </div>
+  </div>
+  <div class="card" id="low-stock-card">
+    <div class="card-header" style="flex-wrap:wrap;gap:10px">
+      <div style="display:flex;align-items:center;gap:8px">
+        <h3>Low Stock Alerts</h3>
+        <span class="badge" id="low-stock-badge">0</span>
+      </div>
+      <div class="low-stock-toolbar">
+        <div class="filter-pills" id="low-stock-filters">
+          <button type="button" class="filter-pill active" data-filter="all">All</button>
+          <button type="button" class="filter-pill" data-filter="out">Out of Stock</button>
+          <button type="button" class="filter-pill" data-filter="low">Low</button>
+        </div>
+        <input id="low-stock-search" class="dash-search" placeholder="Search low stock…" aria-label="Search low stock items">
+      </div>
+    </div>
+    <div class="table-wrap" id="low-stock-wrap">Loading…</div>
+  </div>
+</main>
+<div id="dash-modal-backdrop" class="dash-modal-backdrop" style="display:none">
+  <div class="dash-modal" role="dialog" aria-modal="true" aria-labelledby="dash-modal-title">
+    <div class="card-header">
+      <h3 id="dash-modal-title">Restock Item</h3>
+      <button type="button" class="btn sm secondary" id="dash-modal-close" aria-label="Close">×</button>
+    </div>
+    <form id="dash-modal-form" style="padding:16px;display:flex;flex-direction:column;gap:12px">
+      <div id="dash-modal-sub" style="font-size:0.875rem;color:var(--color-muted-fg)"></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <div style="display:flex;flex-direction:column;gap:4px">
+          <label for="restock-qty" style="font-size:0.72rem;font-weight:700;color:var(--color-muted-fg);text-transform:uppercase">Quantity (+)</label>
+          <input id="restock-qty" type="number" step="any" min="0.001" required style="padding:8px 10px;border:1px solid var(--color-border);border-radius:var(--radius-sm);font-size:0.95rem;min-height:42px">
+        </div>
+        <div style="display:flex;flex-direction:column;gap:4px">
+          <label for="restock-cost" style="font-size:0.72rem;font-weight:700;color:var(--color-muted-fg);text-transform:uppercase">Unit Cost (₹)</label>
+          <input id="restock-cost" type="number" step="0.01" min="0" placeholder="0.00" style="padding:8px 10px;border:1px solid var(--color-border);border-radius:var(--radius-sm);font-size:0.95rem;min-height:42px">
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <div style="display:flex;flex-direction:column;gap:4px">
+          <label for="restock-supplier" style="font-size:0.72rem;font-weight:700;color:var(--color-muted-fg);text-transform:uppercase">Supplier (Optional)</label>
+          <input id="restock-supplier" placeholder="Supplier name" style="padding:8px 10px;border:1px solid var(--color-border);border-radius:var(--radius-sm);font-size:0.95rem;min-height:42px">
+        </div>
+        <div style="display:flex;flex-direction:column;gap:4px">
+          <label for="restock-ref" style="font-size:0.72rem;font-weight:700;color:var(--color-muted-fg);text-transform:uppercase">Bill / Ref #</label>
+          <input id="restock-ref" placeholder="PO / Bill #" style="padding:8px 10px;border:1px solid var(--color-border);border-radius:var(--radius-sm);font-size:0.95rem;min-height:42px">
+        </div>
+      </div>
+      <div id="dash-modal-err" style="display:none;color:var(--color-destructive);font-size:0.85rem;font-weight:600"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px">
+        <button type="button" class="btn sm secondary" id="dash-modal-cancel">Cancel</button>
+        <button type="submit" class="btn sm primary">Add Stock</button>
+      </div>
+    </form>
+  </div>
+</div>
+<style>
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: linear-gradient(180deg, #1E293B 0%, #334155 100%);
+  color: var(--color-on-primary);
+  padding: 8px 18px;
+  min-height: 54px;
+  border-bottom: 1px solid rgba(255,255,255,0.08);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.14);
+  margin-bottom: var(--space-5);
+  gap: 12px;
+  flex-wrap: wrap;
+  position: sticky;
+  top: 0;
+  z-index: 40;
+}
+.topbar-left { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.top-nav {
+  display: flex; align-items: center; gap: 4px;
+  background: rgba(15, 23, 42, 0.28);
+  padding: 3px; border-radius: 8px;
+  border: 1px solid rgba(255,255,255,0.08);
+}
+.nav-tab {
+  color: #CBD5E1; text-decoration: none; font-size: 13px; font-weight: 600;
+  padding: 5px 11px; border-radius: 6px; transition: background 0.12s, color 0.12s;
+}
+.nav-tab:hover { color: #fff; background: rgba(255,255,255,0.1); }
+.nav-tab.active { color: #fff; background: var(--color-accent); box-shadow: 0 1px 2px rgba(0,0,0,0.2); }
+.user-chip {
+  display: flex; align-items: center; gap: 8px;
+  background: rgba(15, 23, 42, 0.32);
+  border: 1px solid rgba(255,255,255,0.12);
+  padding: 3px 4px 3px 6px; border-radius: 999px;
+}
+.user-avatar {
+  width: 24px; height: 24px; border-radius: 50%;
+  background: var(--color-accent); color: #fff;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 700; text-transform: uppercase;
+}
+.user-meta { display: flex; flex-direction: column; line-height: 1.1; padding-right: 2px; }
+.user-name { font-size: 12px; font-weight: 600; color: #fff; }
+.user-role { font-size: 10px; color: #94A3B8; text-transform: uppercase; letter-spacing: 0.04em; }
+.btn-logout {
+  background: rgba(255,255,255,0.08); border: none; color: #E2E8F0;
+  width: 26px; height: 26px; border-radius: 50%; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  transition: background 0.12s, color 0.12s;
+}
+.btn-logout:hover { background: rgba(220, 38, 38, 0.85); color: #fff; }
+.brand { display: flex; align-items: center; gap: var(--space-2); }
+.brand h1 { margin: 0; font-size: 1.15rem; font-weight: 700; letter-spacing: -0.02em; }
+.tag {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  background: rgba(255,255,255,0.14);
+  color: #E2E8F0;
+}
+.topbar-right { display: flex; gap: var(--space-2); align-items: center; }
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+  text-decoration: none;
+  min-height: 40px;
+}
+.btn svg { width: 16px; height: 16px; flex: none; }
+.btn.ghost { background: rgba(255,255,255,0.12); color: #fff; border-color: rgba(255,255,255,0.22); }
+.btn.ghost:hover { background: rgba(255,255,255,0.22); }
+.btn:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.topbar .btn:focus-visible { outline-color: #FFFFFF; }
+.dashboard-wrap { max-width: 1280px; margin: 0 auto; padding: 0 var(--space-4) var(--space-6); }
+.kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-3); margin-bottom: var(--space-5); }
+.kpi-card {
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.kpi-label { font-size: 0.75rem; font-weight: 700; color: var(--color-muted-fg); text-transform: uppercase; letter-spacing: 0.04em; }
+.kpi-value { font-size: 1.75rem; font-weight: 700; color: var(--color-fg); line-height: 1.2; }
+.kpi-delta { font-size: 0.825rem; color: var(--color-accent); font-weight: 600; }
+.kpi-delta.warn { color: var(--color-warning); }
+.chart-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4); margin-bottom: var(--space-5); }
+@media (max-width: 900px) { .chart-row { grid-template-columns: 1fr; } }
+.card {
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.card-header {
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: var(--color-bg);
+}
+.card-header h3 { margin: 0; font-size: 0.95rem; font-weight: 700; color: var(--color-fg); }
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--color-muted);
+  color: var(--color-primary);
+}
+.badge svg { width: 14px; height: 14px; }
+.chart-body { padding: var(--space-4); color: var(--color-muted-fg); font-size: 0.875rem; }
+.bar-chart { display: flex; align-items: flex-end; gap: var(--space-2); height: 180px; padding: var(--space-4) 0 var(--space-1); border-bottom: 1px solid var(--color-border); }
+.bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; height: 100%; justify-content: flex-end; min-width: 28px; }
+.bar-fill { width: 100%; max-width: 40px; background: var(--color-accent); border-radius: 4px 4px 0 0; transition: background-color 150ms ease, height 200ms ease; }
+.bar-col:hover .bar-fill { background: var(--color-accent-hover); }
+.bar-val { font-size: 0.7rem; font-weight: 700; color: var(--color-fg); margin-bottom: 4px; }
+.bar-time { font-size: 0.7rem; color: var(--color-muted-fg); margin-top: 6px; white-space: nowrap; }
+.table-wrap { padding: 0; overflow-x: auto; max-height: 340px; }
+table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+th, td { padding: 10px var(--space-4); text-align: left; border-bottom: 1px solid var(--color-border); }
+th { font-weight: 700; color: var(--color-muted-fg); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; background: var(--color-bg); position: sticky; top: 0; }
+tbody tr:hover { background: var(--color-bg); }
+.alert-row { margin-bottom: var(--space-4); }
+.alert { padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); display: flex; align-items: flex-start; gap: 10px; font-size: 0.875rem; }
+.alert svg { width: 18px; height: 18px; flex: none; margin-top: 1px; }
+.alert-warning { background: var(--color-warning-bg); color: var(--color-warning-fg); border: 1px solid #FDE68A; }
+.empty-state { padding: var(--space-6) var(--space-4); text-align: center; color: var(--color-muted-fg); font-size: 0.875rem; }
+.btn.sm { min-height: 32px; padding: 4px 10px; font-size: 0.78rem; }
+.btn.primary { background: var(--color-accent); color: #fff; border-color: var(--color-accent); }
+.btn.primary:hover { background: var(--color-accent-hover); }
+.btn.secondary { background: var(--color-card); color: var(--color-fg); border-color: var(--color-border); }
+.btn.secondary:hover { background: var(--color-muted); }
+.low-stock-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.filter-pills { display: inline-flex; gap: 4px; }
+.filter-pill { padding: 5px 10px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-card); color: var(--color-fg); font-size: 0.78rem; font-weight: 600; cursor: pointer; min-height: 32px; }
+.filter-pill.active { background: var(--color-primary); color: #fff; border-color: var(--color-primary); }
+.dash-search { padding: 5px 10px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); font-size: 0.85rem; min-height: 32px; background: var(--color-card); color: var(--color-fg); }
+.badge.out { background: var(--color-destructive-bg); color: var(--color-destructive); }
+.badge.low { background: var(--color-warning-bg); color: var(--color-warning-fg); }
+.dash-modal-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.5); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 100; }
+.dash-modal { width: 100%; max-width: 400px; background: var(--color-card); border: 1px solid var(--color-border); border-radius: var(--radius-md); overflow: hidden; }
+</style>
+<script>
+const ICON_ALERT_JS = "<svg aria-hidden=\"true\" xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"></path><path d=\"M12 9v4\"></path><path d=\"M12 17h.01\"></path></svg>";
+const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+async function api(path, opts={}){const o={method:'GET',headers:{'Content-Type':'application/json'},...opts};if(o.body)o.body=JSON.stringify(o.body);const r=await fetch(path,o);const text=await r.text();if(!r.ok)throw new Error(text||('HTTP '+r.status));return text?JSON.parse(text):null;}
+async function load(){
+  const today=new Date().toISOString().slice(0,10);
+  const [shop,daily,low,customers]=await Promise.all([
+    api('/api/shop').catch(()=>null),
+    api('/api/reports/daily?date='+today),
+    api('/api/reports/low-stock'),
+    api('/api/customers')
+  ]);
+  if(shop && shop.shop_name){document.getElementById('shopName').textContent=shop.shop_name;}
+  const sales=daily.summary.total_sales||0;
+  const count=daily.summary.count||0;
+  document.getElementById('today-sales').textContent='₹'+sales.toFixed(2);
+  document.getElementById('today-count').textContent=count+(count===1?' sale':' sales');
+  const avg = count ? (sales/count).toFixed(2) : '0.00';
+  document.getElementById('avg-order').textContent='₹'+avg;
+  const lowItems=low.filter(function(i){return i.quantity<=i.low_stock_threshold;});
+  const lowCountEl=document.getElementById('low-stock-count');
+  const lowLabelEl=document.getElementById('low-stock-label');
+  lowCountEl.textContent=lowItems.length;
+  lowLabelEl.textContent=lowItems.length===1?'item needs restock':'items need restock';
+  if(lowItems.length>0){lowLabelEl.classList.add('warn');}else{lowLabelEl.classList.remove('warn');}
+  const dues=customers.filter(function(c){return c.credit_balance>0;});
+  const duesTotal=dues.reduce(function(s,c){return s+c.credit_balance;},0);
+  const duesCountEl=document.getElementById('customer-dues-count');
+  document.getElementById('customer-dues-total').textContent='₹'+duesTotal.toFixed(2);
+  duesCountEl.textContent=dues.length+(dues.length===1?' customer':' customers');
+  if(duesTotal>0){duesCountEl.classList.add('warn');}else{duesCountEl.classList.remove('warn');}
+  const alertRow=document.getElementById('alert-row');
+  const alertMsg=document.getElementById('alert-msg');
+  const badge=document.getElementById('chart-badge');
+  const outCount=lowItems.filter(function(i){return Number(i.quantity||0)<=0;}).length;
+  window.__lowStockItems=lowItems.slice().sort(function(a,b){return Number(a.quantity||0)-Number(b.quantity||0);});
+  if(lowItems.length>0){
+    alertRow.style.display='block';
+    alertMsg.textContent=lowItems.length+(lowItems.length===1?' item needs restock':' items need restock')+(outCount>0?' ('+outCount+' out of stock)':'')+' — see Low Stock Alerts below.';
+    badge.innerHTML=ICON_ALERT_JS+' '+lowItems.length+' low stock';
+    badge.style.background='var(--color-warning-bg)';
+    badge.style.color='var(--color-warning-fg)';
+  }else{
+    alertRow.style.display='none';
+    badge.textContent='All stock OK';
+    badge.style.background='var(--color-accent-soft)';
+    badge.style.color='var(--color-success-fg)';
+  }
+  renderLowStockTable();
+  const chartEl=document.getElementById('sales-chart');
+  const salesList=daily.sales||[];
+  document.getElementById('recent-count-badge').textContent=salesList.length;
+  if(salesList.length===0){chartEl.innerHTML='<div class="empty-state">No sales recorded today</div>';}
+  else{chartEl.innerHTML=renderSimpleBarChart(salesList.slice(-12));}
+  const wrap=document.getElementById('recent-sales-wrap');
+  if(salesList.length===0){wrap.innerHTML='<div class="empty-state">No sales recorded today</div>';}
+  else{wrap.innerHTML='<table><thead><tr><th>Invoice</th><th>Time</th><th>Payment</th><th>Total</th></tr></thead><tbody>'+salesList.map(function(s){var dt=(s.created_at||'').replace(' ','T');var t=dt.split('T')[1];t=t?t.slice(0,5):'--';var isCredit=s.payment_type==='credit';return '<tr><td class="tnum"><a href="/?invoice='+encodeURIComponent(s.id)+'" style="color:var(--color-accent);font-weight:700;text-decoration:none" title="View & print receipt">'+esc(s.invoice_no)+'</a></td><td class="tnum">'+esc(t)+'</td><td><span class="badge" style="background:'+(isCredit?'var(--color-warning-bg)':'var(--color-accent-soft)')+';color:'+(isCredit?'var(--color-warning-fg)':'var(--color-success-fg)')+';">'+esc(s.payment_type)+'</span></td><td class="tnum"><strong>₹'+s.total.toFixed(2)+'</strong></td></tr>';}).join('')+'</tbody></table>';}
+}
+function renderSimpleBarChart(sales){
+  var max=Math.max.apply(null,sales.map(function(s){return s.total;}))||1;
+  var html='<div class="bar-chart" role="img" aria-label="Bar chart of recent sales today">';
+  sales.forEach(function(s){
+    var pct=Math.max(6, Math.round((s.total/max)*100));
+    var dt=(s.created_at||'').replace(' ','T');var t=dt.split('T')[1];t=t?t.slice(0,5):'--';
+    html+='<div class="bar-col" title="'+esc(s.invoice_no)+' — ₹'+s.total.toFixed(2)+'"><div class="bar-val tnum">₹'+s.total.toFixed(0)+'</div><div class="bar-fill" style="height:'+pct+'%"></div><div class="bar-time tnum">'+esc(t)+'</div></div>';
+  });
+  html+='</div>';
+  return html;
+}
+var lowFilter='all';
+function renderLowStockTable(){
+  var all=window.__lowStockItems||[];
+  var q=(document.getElementById('low-stock-search').value||'').trim().toLowerCase();
+  var list=all.filter(function(i){
+    var qty=Number(i.quantity||0);
+    if(lowFilter==='out'&&qty>0)return false;
+    if(lowFilter==='low'&&qty<=0)return false;
+    if(q&&!((i.name||'').toLowerCase().includes(q)||(i.sku||'').toLowerCase().includes(q)||(i.barcode||'').toLowerCase().includes(q)))return false;
+    return true;
+  });
+  var b=document.getElementById('low-stock-badge');
+  b.textContent=list.length;
+  var wrap=document.getElementById('low-stock-wrap');
+  if(list.length===0){
+    wrap.innerHTML='<div class="empty-state">'+(all.length===0?'All items are well stocked.':'No matching low stock items.')+'</div>';
+    return;
+  }
+  wrap.innerHTML='<table><thead><tr><th>Product</th><th>In Stock</th><th>Min</th><th>Status</th><th></th></tr></thead><tbody>'+list.map(function(i){
+    var qty=Number(i.quantity||0);
+    var isOut=qty<=0;
+    return '<tr>'+
+      '<td><strong>'+esc(i.name)+'</strong>'+(i.sku?'<div style="font-size:0.75rem;color:var(--color-muted-fg)">'+esc(i.sku)+'</div>':'')+'</td>'+
+      '<td class="tnum" style="font-weight:700;color:'+(isOut?'var(--color-destructive)':'var(--color-warning-fg)')+'">'+qty+' '+esc(i.unit)+'</td>'+
+      '<td class="tnum">'+Number(i.low_stock_threshold||0)+' '+esc(i.unit)+'</td>'+
+      '<td><span class="badge '+(isOut?'out':'low')+'">'+(isOut?'OUT':'LOW')+'</span></td>'+
+      '<td style="text-align:right"><button type="button" class="btn sm secondary" data-id="'+i.id+'" data-name="'+esc(i.name)+'" data-unit="'+esc(i.unit)+'" data-qty="'+qty+'" onclick="openRestockModal(this.dataset.id,this.dataset.name,this.dataset.unit,this.dataset.qty)">+ Restock</button></td>'+
+    '</tr>';
+  }).join('')+'</tbody></table>';
+}
+document.querySelectorAll('#low-stock-filters .filter-pill').forEach(function(btn){
+  btn.onclick=function(){
+    lowFilter=btn.dataset.filter||'all';
+    document.querySelectorAll('#low-stock-filters .filter-pill').forEach(function(b){b.classList.toggle('active',b===btn);});
+    renderLowStockTable();
+  };
+});
+document.getElementById('low-stock-search').oninput=renderLowStockTable;
+
+var restockPid=null;
+function closeRestockModal(){document.getElementById('dash-modal-backdrop').style.display='none';restockPid=null;}
+window.openRestockModal=function(id,name,unit,qty){
+  restockPid=Number(id);
+  document.getElementById('dash-modal-title').textContent='Restock — '+name;
+  document.getElementById('dash-modal-sub').textContent='Current stock: '+qty+' '+unit;
+  document.getElementById('restock-qty').value='';
+  document.getElementById('restock-cost').value='';
+  document.getElementById('restock-supplier').value='';
+  document.getElementById('restock-ref').value='';
+  document.getElementById('dash-modal-err').style.display='none';
+  document.getElementById('dash-modal-backdrop').style.display='flex';
+  document.getElementById('restock-qty').focus();
+};
+document.getElementById('dash-modal-close').onclick=closeRestockModal;
+document.getElementById('dash-modal-cancel').onclick=closeRestockModal;
+document.getElementById('dash-modal-backdrop').onclick=function(e){if(e.target===this)closeRestockModal();};
+document.getElementById('dash-modal-form').onsubmit=async function(e){
+  e.preventDefault();
+  var q=parseFloat(document.getElementById('restock-qty').value);
+  var costRaw=document.getElementById('restock-cost').value;
+  var errEl=document.getElementById('dash-modal-err');
+  if(isNaN(q)||q<=0){errEl.textContent='Enter a positive quantity.';errEl.style.display='block';return;}
+  try{
+    var res=await api('/api/purchases',{method:'POST',body:{
+      supplier_name:document.getElementById('restock-supplier').value.trim()||null,
+      supplier_invoice_no:document.getElementById('restock-ref').value.trim()||null,
+      items:[{product_id:restockPid,quantity:q,unit_cost:costRaw!==''?parseFloat(costRaw):undefined}]
+    }});
+    closeRestockModal();
+    await load();
+    var ar=document.getElementById('alert-row');
+    var am=document.getElementById('alert-msg');
+    if(res&&res.purchase&&ar&&am){
+      ar.style.display='block';
+      am.innerHTML='Restocked! Purchase receipt <strong>'+esc(res.purchase.purchase_no)+'</strong> created. <a href="/?purchase='+encodeURIComponent(res.purchase.id)+'" style="color:var(--color-accent);font-weight:700">View / Print Receipt →</a>';
+    }
+  }catch(err){
+    errEl.textContent=err.message;errEl.style.display='block';
+  }
+};
+document.getElementById('backupBtn').onclick=async function(){
+  var b=this;b.disabled=true;b.textContent='Backing up…';
+  try{
+    var r=await api('/api/backup',{method:'POST'});
+    b.textContent='Saved ('+(r.size_bytes/1024).toFixed(0)+' KB)';
+    setTimeout(function(){b.textContent='Backup DB';b.disabled=false;},3000);
+  }catch(e){
+    b.textContent='Backup failed';
+    setTimeout(function(){b.textContent='Backup DB';b.disabled=false;},3000);
+  }
+};
+load().catch(e=>{console.error(e);document.body.innerHTML+='<div class="dashboard-wrap"><div class="alert alert-warning" role="alert">Error loading dashboard: '+esc(e.message)+'</div></div>';});
+fetch('/api/auth/me').then(r=>r.ok?r.json():null).then(me=>{
+  if(!me)return;
+  const b=document.getElementById('dashUserBadge');
+  const av=document.getElementById('dashUserAvatar');
+  const ur=document.getElementById('dashUserRole');
+  if(b)b.textContent=me.display_name;
+  if(ur)ur.textContent=me.role_label;
+  if(av)av.textContent=(me.display_name||'U').charAt(0);
+  const nl=document.getElementById('dashNavLabels');
+  const nu=document.getElementById('dashNavUsers');
+  if(nl)nl.style.display=me.role==='admin'?'':'none';
+  if(nu)nu.style.display=me.role==='admin'?'':'none';
+}).catch(()=>{});
+document.getElementById('dashLogoutBtn').onclick=async()=>{await fetch('/api/auth/logout',{method:'POST'});window.location.href='/login';};
+</script>
+</div></body></html>

@@ -1,0 +1,115 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"><title>FastBill POS</title><style>
+:root {
+  --color-primary: #334155;
+  --color-primary-dark: #1E293B;
+  --color-on-primary: #FFFFFF;
+  --color-secondary: #475569;
+  --color-accent: #059669;
+  --color-accent-hover: #047857;
+  --color-accent-soft: #ECFDF5;
+  --color-accent-border: #A7F3D0;
+  --color-bg: #F8FAFC;
+  --color-fg: #0F172A;
+  --color-card: #FFFFFF;
+  --color-muted: #F1F5F9;
+  --color-muted-fg: #475569;
+  --color-border: #E2E8F0;
+  --color-destructive: #DC2626;
+  --color-destructive-bg: #FEE2E2;
+  --color-warning: #D97706;
+  --color-warning-bg: #FEF3C7;
+  --color-warning-fg: #92400E;
+  --color-success-fg: #065F46;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { overflow-x: hidden; scroll-padding-top: 72px; }
+body {
+  font-family: 'Rubik', 'Nunito Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  margin: 0;
+  padding: 0;
+  background: var(--color-bg);
+  color: var(--color-fg);
+  overflow-x: hidden;
+  max-width: 100vw;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+#app { max-width: none; width: 100%; margin: 0; padding: 0; }
+.tnum { font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+</style></head><body><div id="app">
+<main class="cd-wrap">
+  <div class="cd-card">
+    <div class="cd-header">
+      <h1 id="cd-shop">FastBill</h1>
+      <span class="cd-badge" id="cd-badge">Ready</span>
+    </div>
+    <div class="cd-body" id="cd-body">
+      <div class="cd-idle">Welcome! Ready for checkout.</div>
+    </div>
+  </div>
+</main>
+<style>
+.cd-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: var(--space-5); background: var(--color-bg); }
+.cd-card { width: 100%; max-width: 440px; background: var(--color-card); border: 1px solid var(--color-border); border-radius: var(--radius-md); overflow: hidden; text-align: center; }
+.cd-header { display: flex; justify-content: space-between; align-items: center; padding: var(--space-4) var(--space-5); background: var(--color-primary); color: #fff; }
+.cd-header h1 { margin: 0; font-size: 1.25rem; font-weight: 700; }
+.cd-badge { font-size: 0.75rem; font-weight: 700; padding: 4px 10px; border-radius: var(--radius-sm); background: rgba(255,255,255,0.16); color: #fff; text-transform: uppercase; letter-spacing: 0.04em; }
+.cd-badge.paying { background: var(--color-accent); }
+.cd-badge.paid { background: #16A34A; }
+.cd-body { padding: var(--space-6) var(--space-5); display: flex; flex-direction: column; align-items: center; gap: var(--space-4); }
+.cd-amount { font-size: 2.5rem; font-weight: 800; color: var(--color-fg); line-height: 1.1; }
+.cd-qr { padding: var(--space-3); background: #fff; border: 1px solid var(--color-border); border-radius: var(--radius-md); display: inline-flex; }
+.cd-upi { font-size: 0.9rem; color: var(--color-muted-fg); word-break: break-all; }
+.cd-idle { padding: var(--space-6) var(--space-3); font-size: 1.1rem; font-weight: 600; color: var(--color-muted-fg); }
+.cd-paid { padding: var(--space-5) var(--space-3); font-size: 1.25rem; font-weight: 700; color: var(--color-accent); }
+</style>
+<script>
+const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+let lastUpdated = 0;
+async function pollDisplay() {
+  try {
+    const r = await fetch('/api/upi-display');
+    if (!r.ok) return;
+    const d = await r.json();
+    if (d.updated_at === lastUpdated) return;
+    lastUpdated = d.updated_at;
+    document.getElementById('cd-shop').textContent = d.shop_name || 'FastBill';
+    const badge = document.getElementById('cd-badge');
+    const body = document.getElementById('cd-body');
+    badge.className = 'cd-badge ' + (d.status || 'idle');
+    if (d.status === 'paying') {
+      badge.textContent = 'Scan to Pay';
+      body.innerHTML =
+        '<div class="cd-amount tnum">₹' + Number(d.amount || 0).toFixed(2) + '</div>' +
+        (d.qr_svg ? '<div class="cd-qr">' + d.qr_svg + '</div>' : '<div class="cd-idle">Pay via UPI</div>') +
+        (d.upi_id ? '<div class="cd-upi">UPI ID: <strong>' + esc(d.upi_id) + '</strong></div>' : '');
+    } else if (d.status === 'paid') {
+      badge.textContent = 'Paid';
+      body.innerHTML =
+        '<div class="cd-amount tnum">₹' + Number(d.amount || 0).toFixed(2) + '</div>' +
+        '<div class="cd-paid">Payment Received! Thank you!</div>';
+    } else {
+      badge.textContent = 'Ready';
+      body.innerHTML = '<div class="cd-idle">Welcome! Ready for checkout.</div>';
+    }
+  } catch (e) {}
+}
+pollDisplay();
+setInterval(pollDisplay, 800);
+</script>
+</div></body></html>

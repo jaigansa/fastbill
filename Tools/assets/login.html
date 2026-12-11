@@ -1,0 +1,193 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"><title>FastBill — Sign In</title><style>
+:root {
+  --color-primary: #334155;
+  --color-primary-dark: #1E293B;
+  --color-accent: #059669;
+  --color-accent-hover: #047857;
+  --color-bg: #F8FAFC;
+  --color-fg: #0F172A;
+  --color-card: #FFFFFF;
+  --color-muted: #F1F5F9;
+  --color-muted-fg: #475569;
+  --color-border: #E2E8F0;
+  --color-destructive: #DC2626;
+  --color-destructive-bg: #FEE2E2;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body {
+  font-family: 'Rubik', 'Nunito Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  margin: 0;
+  min-height: 100vh;
+  background: var(--color-bg);
+  color: var(--color-fg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.login-card {
+  width: 100%;
+  max-width: 420px;
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 12px 24px -6px rgba(15, 23, 42, 0.12);
+}
+.card-head {
+  background: var(--color-primary);
+  color: #fff;
+  padding: 20px 24px;
+}
+.card-head h1 { margin: 0; font-size: 20px; font-weight: 700; }
+.card-head p { margin: 4px 0 0; font-size: 13px; color: #CBD5E1; }
+.card-body { padding: 22px 24px; display: flex; flex-direction: column; gap: 16px; }
+.user-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+.user-pill {
+  border: 1px solid var(--color-border);
+  background: var(--color-muted);
+  color: var(--color-fg);
+  border-radius: 8px;
+  padding: 7px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.user-pill:hover { border-color: var(--color-accent); }
+.user-pill.active {
+  background: #ECFDF5;
+  border-color: var(--color-accent);
+  color: #065F46;
+}
+.user-pill .role-sub { font-size: 10px; font-weight: 500; color: var(--color-muted-fg); text-transform: uppercase; letter-spacing: 0.04em; }
+.field { display: flex; flex-direction: column; gap: 5px; }
+.field label { font-size: 12px; font-weight: 600; color: var(--color-primary); }
+input {
+  width: 100%;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-size: 15px;
+  background: #fff;
+  color: var(--color-fg);
+}
+input:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.btn-submit {
+  width: 100%;
+  border: none;
+  border-radius: 6px;
+  padding: 11px 16px;
+  font-size: 14px;
+  font-weight: 700;
+  background: var(--color-accent);
+  color: #fff;
+  cursor: pointer;
+}
+.btn-submit:hover { background: var(--color-accent-hover); }
+.btn-submit:disabled { opacity: 0.6; cursor: not-allowed; }
+.err {
+  display: none;
+  background: var(--color-destructive-bg);
+  color: var(--color-destructive);
+  padding: 9px 11px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+</style></head><body>
+<div class="login-card">
+  <div class="card-head">
+    <h1 id="shopTitle">FastBill</h1>
+    <p>Enter your username and PIN to continue</p>
+  </div>
+  <form class="card-body" id="loginForm">
+    <div class="err" id="errBox"></div>
+    <div id="pillsWrap" style="display:none;">
+      <div style="font-size:12px;font-weight:600;color:#475569;margin-bottom:6px;">Select User</div>
+      <div class="user-pills" id="userPills"></div>
+    </div>
+    <div class="field">
+      <label for="username">Username</label>
+      <input type="text" id="username" autocomplete="username" placeholder="admin" required>
+    </div>
+    <div class="field">
+      <label for="pin">PIN</label>
+      <input type="password" id="pin" inputmode="numeric" autocomplete="current-password" placeholder="Enter PIN" required>
+    </div>
+    <button type="submit" class="btn-submit" id="submitBtn">Sign In</button>
+  </form>
+</div>
+<script>
+const roleLabels = {
+  cashier: 'Cashier',
+  stock_refiller: 'Stock Refiller',
+  stock_manager: 'Stock Manager',
+  owner: 'Owner',
+  admin: 'Admin',
+};
+let usersList = [];
+
+function selectUser(username) {
+  document.getElementById('username').value = username;
+  document.querySelectorAll('.user-pill').forEach(el => {
+    el.classList.toggle('active', el.dataset.username === username);
+  });
+  document.getElementById('pin').focus();
+}
+
+async function init() {
+  try {
+    const r = await fetch('/api/auth/users');
+    if (r.ok) {
+      const data = await r.json();
+      if (data.shop_name) document.getElementById('shopTitle').textContent = data.shop_name;
+      usersList = Array.isArray(data.users) ? data.users : [];
+      if (usersList.length) {
+        document.getElementById('pillsWrap').style.display = 'block';
+        const wrap = document.getElementById('userPills');
+        wrap.innerHTML = usersList.map(u => `
+          <button type="button" class="user-pill" data-username="${u.username}" onclick="selectUser('${u.username}')">
+            <span>${u.display_name}</span>
+            <span class="role-sub">${roleLabels[u.role] || u.role}</span>
+          </button>
+        `).join('');
+        selectUser(usersList[0].username);
+      }
+    }
+  } catch {}
+}
+
+document.getElementById('loginForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const errBox = document.getElementById('errBox');
+  const btn = document.getElementById('submitBtn');
+  errBox.style.display = 'none';
+  btn.disabled = true;
+  try {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: document.getElementById('username').value.trim(),
+        pin: document.getElementById('pin').value,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Login failed');
+    window.location.href = data.home || '/pos';
+  } catch (err) {
+    errBox.textContent = err.message;
+    errBox.style.display = 'block';
+    document.getElementById('pin').value = '';
+    document.getElementById('pin').focus();
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+init();
+</script>
+</body></html>
