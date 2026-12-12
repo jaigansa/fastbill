@@ -143,7 +143,7 @@ body{
         <div class="meta" id="heroMeta">Ready</div>
       </div>
       <div class="hero-body" id="heroBody">
-        <div class="welcome-big">Welcome! 👋</div>
+        <div class="welcome-big">Welcome</div>
         <div class="welcome-sub">Your bill will appear here.</div>
       </div>
     </section>
@@ -155,7 +155,7 @@ body{
       </div>
       <div class="items-wrap" id="itemsWrap">
         <ul class="items" id="itemsList">
-          <li class="empty"><div class="big">Welcome! 👋</div><p>Your items will appear here.</p></li>
+          <li class="empty"><div class="big">Welcome</div><p>Your items will appear here.</p></li>
         </ul>
       </div>
       <div class="totals">
@@ -221,7 +221,7 @@ function render(d){
   const itemsList = document.getElementById('itemsList');
   if (!items.length) {
     const emptyMsg = status === 'thankyou' ? 'Thank you for visiting again!' : 'Your items will appear here.';
-    itemsList.innerHTML = '<li class="empty"><div class="big">Welcome! 👋</div><p>' + esc(emptyMsg) + '</p></li>';
+    itemsList.innerHTML = '<li class="empty"><div class="big">Welcome</div><p>' + esc(emptyMsg) + '</p></li>';
   } else {
     itemsList.innerHTML = items.map(it => {
       const name = esc(it.name || 'Item');
@@ -266,7 +266,7 @@ function render(d){
     heroTitle.textContent = 'Visit Again';
     heroMeta.textContent = 'Completed';
     heroBody.innerHTML =
-      '<div class="welcome-big">Thank you for visiting! 🙏</div>' +
+      '<div class="welcome-big">Thank you for visiting</div>' +
       '<div class="welcome-sub">Please visit again.</div>' +
       '<div class="hero-sub">We appreciate your business.</div>';
   } else if (status === 'receipt') {
@@ -289,7 +289,7 @@ function render(d){
     heroTitle.textContent = 'Welcome';
     heroMeta.textContent = 'Ready';
     heroBody.innerHTML =
-      '<div class="welcome-big">Welcome! 👋</div>' +
+      '<div class="welcome-big">Welcome</div>' +
       '<div class="welcome-sub">Ready for your checkout.</div>';
   }
 }
