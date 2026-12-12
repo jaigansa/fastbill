@@ -1,5 +1,6 @@
+use crate::barcode::generate_barcode_text;
 use crate::config::FastBillConfig;
-use chrono::Utc;
+use chrono::{NaiveDateTime, Utc};
 
 pub struct ReceiptItem {
     pub name: String,
@@ -36,12 +37,134 @@ fn receipt_pad_right(s: &str, len: usize) -> String {
     }
 }
 
-fn receipt_rule(ch: &str, width: usize) -> String {
-    let mut out = format!("{ch} ").repeat(width / 2);
-    while out.chars().count() < width {
-        out.push(' ');
+fn receipt_pad_center(s: &str, len: usize) -> String {
+    let count = s.chars().count();
+    if count >= len {
+        return s.chars().take(len).collect();
     }
-    out
+    let total_pad = len - count;
+    let left_pad = total_pad / 2;
+    let right_pad = total_pad - left_pad;
+    format!("{}{}{}", " ".repeat(left_pad), s, " ".repeat(right_pad))
+}
+
+fn receipt_rule(ch: &str, width: usize) -> String {
+    ch.repeat(width)
+}
+
+fn wrap_words(text: &str, max_width: usize) -> Vec<String> {
+    let width = max_width.max(1);
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    let mut current_len = 0usize;
+
+    for word in text.split_whitespace() {
+        let wlen = word.chars().count();
+        if current.is_empty() {
+            if wlen <= width {
+                current.push_str(word);
+                current_len = wlen;
+            } else {
+                let chars: Vec<char> = word.chars().collect();
+                for chunk in chars.chunks(width) {
+                    let s: String = chunk.iter().collect();
+                    if chunk.len() == width {
+                        lines.push(s);
+                    } else {
+                        current = s;
+                        current_len = chunk.len();
+                    }
+                }
+            }
+        } else if current_len + 1 + wlen <= width {
+            current.push(' ');
+            current.push_str(word);
+            current_len += 1 + wlen;
+        } else {
+            lines.push(std::mem::take(&mut current));
+            current_len = 0;
+            if wlen <= width {
+                current.push_str(word);
+                current_len = wlen;
+            } else {
+                let chars: Vec<char> = word.chars().collect();
+                for chunk in chars.chunks(width) {
+                    let s: String = chunk.iter().collect();
+                    if chunk.len() == width {
+                        lines.push(s);
+                    } else {
+                        current = s;
+                        current_len = chunk.len();
+                    }
+                }
+            }
+        }
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
+}
+
+fn format_receipt_datetime(raw: Option<&str>) -> String {
+    if let Some(s) = raw {
+        let s = s.trim();
+        if let Ok(dt) = NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S") {
+            return dt.format("%d %b %Y %I:%M %p").to_string();
+        }
+        if let Ok(dt) = NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M") {
+            return dt.format("%d %b %Y %I:%M %p").to_string();
+        }
+        // Fallback: if we got an unexpected format, keep it readable rather than ambiguous.
+        return s.to_string();
+    }
+    Utc::now().format("%d %b %Y %I:%M %p").to_string()
+}
+
+fn append_receipt_item(
+    lines: &mut Vec<String>,
+    it: &ReceiptItem,
+    _w: usize,
+    item_w: usize,
+    qty_w: usize,
+    amt_w: usize,
+) {
+    let qty_str = receipt_pad_right(&format_qty_with_unit(it.quantity, &it.unit, qty_w - 1), qty_w - 1);
+    let amt_str = receipt_pad_right(&format!("{:.2}", it.line_total), amt_w);
+    let name_width = item_w.saturating_sub(1).max(4);
+    let wrapped = wrap_words(it.name.trim(), name_width);
+
+    for (idx, line) in wrapped.iter().enumerate() {
+        let is_last = idx + 1 == wrapped.len();
+        if is_last {
+            let name_len = line.chars().count();
+            let mut name_col = line.clone();
+            // Fill gap between item name and qty with dot leaders for readability.
+            if name_len + 2 <= item_w {
+                let dots = item_w - (name_len + 1);
+                name_col.push(' ');
+                name_col.push_str(&".".repeat(dots));
+            } else {
+                name_col = receipt_pad(line, item_w);
+            }
+            lines.push(format!(
+                "{}{} {}",
+                name_col,
+                qty_str,
+                amt_str
+            ));
+        } else {
+            lines.push(format!(
+                "{}{} {}",
+                receipt_pad(line, item_w),
+                receipt_pad("", qty_w - 1),
+                receipt_pad("", amt_w)
+            ));
+        }
+    }
 }
 
 fn format_qty_with_unit(qty: f64, unit: &str, max_len: usize) -> String {
@@ -88,8 +211,8 @@ pub fn generate_purchase_receipt(
     let rule = receipt_rule("-", w);
 
     let mut lines = Vec::new();
-    lines.push(receipt_pad(&cfg.shop_name, w));
-    lines.push(receipt_pad("PURCHASE / RESTOCK RECEIPT", w));
+    lines.push(receipt_pad_center(&cfg.shop_name, w));
+    lines.push(receipt_pad_center("PURCHASE / RESTOCK RECEIPT", w));
     lines.push(rule.clone());
     if let Some(s) = supplier_name.filter(|s| !s.is_empty()) {
         lines.push(receipt_pad(&format!("Supplier: {s}"), w));
@@ -98,9 +221,7 @@ pub fn generate_purchase_receipt(
         lines.push(receipt_pad(&format!("Ref/Bill: {inv}"), w));
     }
     lines.push(receipt_pad(&format!("No: {purchase_no}"), w));
-    let dt = created_at
-        .map(|s| s.chars().take(16).collect::<String>())
-        .unwrap_or_else(|| Utc::now().format("%Y-%m-%d %H:%M").to_string());
+    let dt = format_receipt_datetime(created_at);
     lines.push(receipt_pad(&dt, w));
     lines.push(rule.clone());
     lines.push(format!(
@@ -111,13 +232,7 @@ pub fn generate_purchase_receipt(
     ));
     lines.push(rule.clone());
     for it in items {
-        let name_slice: String = it.name.chars().take(item_w.saturating_sub(1)).collect();
-        lines.push(format!(
-            "{}{} {}",
-            receipt_pad(&name_slice, item_w),
-            receipt_pad_right(&format_qty_with_unit(it.quantity, &it.unit, qty_w - 1), qty_w - 1),
-            receipt_pad_right(&format!("{:.2}", it.line_total), cost_w)
-        ));
+        append_receipt_item(&mut lines, it, w, item_w, qty_w, cost_w);
     }
     lines.push(rule.clone());
     lines.push(format!(
@@ -146,6 +261,9 @@ pub fn generate_receipt(
     tendered: Option<f64>,
     change_due: Option<f64>,
     round_off: Option<f64>,
+    customer_name: Option<&str>,
+    customer_phone: Option<&str>,
+    cashier: Option<&str>,
 ) -> String {
     let w = get_receipt_width(cfg);
     let amt_w = if w >= 42 { 10 } else { 8 };
@@ -154,16 +272,20 @@ pub fn generate_receipt(
     let rule = receipt_rule("-", w);
 
     let mut lines = Vec::new();
-    lines.push(receipt_pad(&cfg.shop_name, w));
+    lines.push(receipt_pad_center(&cfg.shop_name, w));
     if !cfg.receipt_header.is_empty() {
         for h_line in cfg.receipt_header.split(['\n', '|']) {
             let trimmed = h_line.trim();
             if !trimmed.is_empty() {
-                lines.push(receipt_pad(trimmed, w));
+                lines.push(receipt_pad_center(trimmed, w));
             }
         }
     }
     lines.push(rule.clone());
+    lines.push(receipt_pad(&format!("Invoice: {inv}"), w));
+    if let Some(c) = cashier.filter(|s| !s.trim().is_empty()) {
+        lines.push(receipt_pad(&format!("Cashier: {}", c.trim()), w));
+    }
     lines.push(format!(
         "{}{} {}",
         receipt_pad("Item", item_w),
@@ -173,13 +295,7 @@ pub fn generate_receipt(
     lines.push(rule.clone());
 
     for it in items {
-        let name_slice: String = it.name.chars().take(item_w.saturating_sub(1)).collect();
-        lines.push(format!(
-            "{}{} {}",
-            receipt_pad(&name_slice, item_w),
-            receipt_pad_right(&format_qty_with_unit(it.quantity, &it.unit, qty_w - 1), qty_w - 1),
-            receipt_pad_right(&format!("{:.2}", it.line_total), amt_w)
-        ));
+        append_receipt_item(&mut lines, it, w, item_w, qty_w, amt_w);
         if let Some(wt) = it.weight {
             if wt != 0.0 {
                 lines.push(receipt_pad(&format!("  weight: {wt:.3}"), w));
@@ -258,18 +374,27 @@ pub fn generate_receipt(
     }
 
     lines.push(rule.clone());
-    lines.push(receipt_pad(inv, w));
-    let dt = date_str
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| Utc::now().format("%Y-%m-%d %H:%M").to_string());
+    // Customer details block (bottom, before date)
+    if let Some(name) = customer_name.filter(|s| !s.is_empty()) {
+        lines.push(receipt_pad(&format!("Customer: {name}"), w));
+        if let Some(phone) = customer_phone.filter(|s| !s.is_empty()) {
+            lines.push(receipt_pad(&format!("Phone: {phone}"), w));
+        }
+    }
+    let dt = format_receipt_datetime(date_str);
     lines.push(receipt_pad(&dt, w));
+    lines.push(receipt_pad("No exchanges, No Returns", w));
     let footer = if cfg.receipt_footer.is_empty() {
         "Thank you!"
     } else {
         &cfg.receipt_footer
     };
-    lines.push(receipt_pad(footer, w));
-    lines.push(rule);
+    lines.push(receipt_pad_center(footer.trim(), w));
+    // Barcode at bottom (invoice number) for re-scanning at the POS
+    if let Ok(bc) = generate_barcode_text(inv) {
+        lines.push(receipt_pad_center(&bc, w));
+        lines.push(receipt_pad_center(inv, w));
+    }
     lines.join("\n")
 }
 
@@ -331,11 +456,103 @@ mod tests {
             Some(50.0),
             Some(5.0),
             None,
+            None,
+            None,
+            Some("cashier1"),
         );
         assert!(txt.contains("Test Hardware"));
         assert!(txt.contains("Hex Bolt M8"));
         assert!(txt.contains("5 pcs"));
         assert!(txt.contains("Cash Given"));
         assert!(txt.contains("Change"));
+    }
+
+    #[test]
+    fn receipt_prints_full_long_item_names_without_truncation() {
+        let cfg = FastBillConfig {
+            shop_name: "Test Hardware".to_string(),
+            receipt_width: 48,
+            ..Default::default()
+        };
+        let items = vec![
+            ReceiptItem {
+                name: "Combo Spanner Set 12pc (6-22mm)".to_string(),
+                unit: "box".to_string(),
+                quantity: 1.0,
+                weight: None,
+                line_total: 950.0,
+            },
+            ReceiptItem {
+                name: "Truss Head Mach Screw Serr (Zn) 5/16 x 1/2".to_string(),
+                unit: "piece".to_string(),
+                quantity: 12.0,
+                weight: None,
+                line_total: 60.0,
+            },
+        ];
+        let txt = generate_receipt(
+            "INV-LONG1",
+            &cfg,
+            &items,
+            1010.0,
+            0.0,
+            1010.0,
+            "cash",
+            0.0,
+            Some("2026-12-12 12:50"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+        assert!(txt.contains("Combo Spanner Set 12pc"));
+        assert!(txt.contains("(6-22mm)"));
+        assert!(txt.contains("950.00"));
+        assert!(txt.contains("Truss Head Mach Screw Serr"));
+        assert!(txt.contains("5/16 x 1/2"));
+        assert!(txt.contains("12 pcs"));
+        assert!(txt.contains("60.00"));
+
+        let p_txt = generate_purchase_receipt(
+            "PUR-LONG1",
+            Some("Vendor"),
+            None,
+            950.0,
+            None,
+            Some("2026-12-12 12:50"),
+            &items[..1],
+            &cfg,
+        );
+        assert!(p_txt.contains("Combo Spanner Set 12pc"));
+        assert!(p_txt.contains("(6-22mm)"));
+
+        // >48-char item name wraps across multiple lines without dropping words
+        let cfg32 = FastBillConfig {
+            shop_name: "Test Hardware".to_string(),
+            receipt_width: 32,
+            ..Default::default()
+        };
+        let extra = vec![ReceiptItem {
+            name: "Short Neck M8.8 Carriage Bolt (ZnY) M10-1.50 x 35mm".to_string(),
+            unit: "piece".to_string(),
+            quantity: 20.0,
+            weight: None,
+            line_total: 240.0,
+        }];
+        let txt48 = generate_receipt(
+            "INV-WRAP48", &cfg, &extra, 240.0, 0.0, 240.0, "cash", 0.0,
+            Some("2026-12-12 12:50"), None, None, None, None, None, None,
+        );
+        let txt32 = generate_receipt(
+            "INV-WRAP32", &cfg32, &extra, 240.0, 0.0, 240.0, "cash", 0.0,
+            Some("2026-12-12 12:50"), None, None, None, None, None, None,
+        );
+        for out in [&txt48, &txt32] {
+            for word in ["Short", "Neck", "M8.8", "Carriage", "Bolt", "(ZnY)", "M10-1.50", "35mm", "240.00"] {
+                assert!(out.contains(word), "missing '{word}' in:\n{out}");
+            }
+        }
     }
 }

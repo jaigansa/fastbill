@@ -62,6 +62,7 @@ body {
       <a href="/pos" class="nav-tab" id="lblNavPos" style="display:none">POS</a>
       <a href="/stock" class="nav-tab">Stock</a>
       <a href="/labels" class="nav-tab active">Labels</a>
+      <a href="/print" class="nav-tab">Print</a>
       <a href="/dashboard" class="nav-tab" id="lblNavDash" style="display:none">Dashboard</a>
       <a href="/users" class="nav-tab" id="lblNavUsers" style="display:none">Users</a>
     </nav>
@@ -175,7 +176,7 @@ body {
   padding: 8px 18px; min-height: 54px;
   border-bottom: 1px solid rgba(255,255,255,0.08);
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.14);
-  margin-bottom: var(--space-4); gap: var(--space-3); flex-wrap: wrap;
+  gap: var(--space-3); flex-wrap: wrap;
   position: sticky; top: 0; z-index: 40;
 }
 .topbar-left { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
@@ -934,7 +935,7 @@ $('lGenMissingBtn').onclick = async () => {
 
 async function init() {
   loadPrefs();
-  allProducts = await api('/api/products?include_inactive=1&limit=2000');
+  allProducts = await api('/api/products?include_inactive=1&limit=10000');
   const params = new URLSearchParams(location.search);
   const pid = Number(params.get('product') || 0);
   const purId = Number(params.get('purchase') || 0);

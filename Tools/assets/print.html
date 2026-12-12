@@ -1,0 +1,1180 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"><title>FastBill — A4 Print Center</title><style>
+:root {
+  --color-primary: #334155;
+  --color-primary-dark: #1E293B;
+  --color-on-primary: #FFFFFF;
+  --color-secondary: #475569;
+  --color-accent: #059669;
+  --color-accent-hover: #047857;
+  --color-accent-soft: #ECFDF5;
+  --color-accent-border: #A7F3D0;
+  --color-bg: #F8FAFC;
+  --color-fg: #0F172A;
+  --color-card: #FFFFFF;
+  --color-muted: #F1F5F9;
+  --color-muted-fg: #475569;
+  --color-border: #E2E8F0;
+  --color-destructive: #DC2626;
+  --color-destructive-bg: #FEE2E2;
+  --color-warning: #D97706;
+  --color-warning-bg: #FEF3C7;
+  --color-warning-fg: #92400E;
+  --color-success-fg: #065F46;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { overflow-x: hidden; scroll-padding-top: 72px; }
+body {
+  font-family: 'Rubik', 'Nunito Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  margin: 0;
+  padding: 0;
+  background: var(--color-bg);
+  color: var(--color-fg);
+  overflow-x: hidden;
+  max-width: 100vw;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+#app { max-width: none; width: 100%; margin: 0; padding: 0; }
+.tnum { font-variant-numeric: tabular-nums; }
+.topbar {
+  display: flex; align-items: center; justify-content: space-between;
+  background: linear-gradient(180deg, #1E293B 0%, #334155 100%);
+  color: var(--color-on-primary);
+  padding: 8px 18px; min-height: 54px;
+  border-bottom: 1px solid rgba(255,255,255,0.08);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.14);
+  gap: var(--space-3); flex-wrap: wrap;
+  position: sticky; top: 0; z-index: 40;
+}
+.topbar-left { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.brand h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
+.top-nav {
+  display: flex; align-items: center; gap: 4px;
+  background: rgba(15, 23, 42, 0.28);
+  padding: 3px; border-radius: 8px;
+  border: 1px solid rgba(255,255,255,0.08);
+  flex-wrap: wrap;
+}
+.nav-tab {
+  color: #CBD5E1; text-decoration: none; font-size: 13px; font-weight: 600;
+  padding: 5px 11px; border-radius: 6px; transition: background 0.12s, color 0.12s;
+}
+.nav-tab:hover { color: #fff; background: rgba(255,255,255,0.1); }
+.nav-tab.active { color: #fff; background: var(--color-accent); box-shadow: 0 1px 2px rgba(0,0,0,0.2); }
+.topbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--color-border); background: #fff; color: var(--color-fg);
+  padding: 7px 12px; border-radius: var(--radius-sm);
+  font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none;
+  transition: background 0.15s, border-color 0.15s;
+}
+.btn:hover { background: var(--color-muted); }
+.btn.primary { background: var(--color-accent); border-color: var(--color-accent); color: #fff; }
+.btn.primary:hover { background: var(--color-accent-hover); }
+.btn.secondary { background: var(--color-muted); border-color: var(--color-border); color: var(--color-fg); }
+.btn.secondary:hover { background: #E2E8F0; }
+.btn.sm { padding: 5px 10px; font-size: 0.78rem; }
+.user-chip {
+  display: flex; align-items: center; gap: 8px;
+  background: rgba(15, 23, 42, 0.32);
+  border: 1px solid rgba(255,255,255,0.12);
+  padding: 3px 4px 3px 6px; border-radius: 999px;
+}
+.user-avatar {
+  width: 24px; height: 24px; border-radius: 50%;
+  background: var(--color-accent); color: #fff;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 700; text-transform: uppercase;
+}
+.user-meta { display: flex; flex-direction: column; line-height: 1.1; padding-right: 2px; }
+.user-name { font-size: 12px; font-weight: 600; color: #fff; }
+.user-role { font-size: 10px; color: #94A3B8; text-transform: uppercase; letter-spacing: 0.04em; }
+.btn-logout {
+  background: rgba(255,255,255,0.08); border: none; color: #E2E8F0;
+  width: 26px; height: 26px; border-radius: 50%; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  transition: background 0.12s, color 0.12s;
+}
+.btn-logout:hover { background: rgba(220, 38, 38, 0.85); color: #fff; }
+
+.print-wrap {
+  display: grid;
+  grid-template-columns: 360px 1fr;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  align-items: start;
+}
+@media (max-width: 1024px) {
+  .print-wrap { grid-template-columns: 1fr; }
+}
+.controls-col {
+  display: flex; flex-direction: column; gap: var(--space-3);
+  position: sticky; top: 68px; max-height: calc(100vh - 84px); overflow-y: auto;
+}
+.pcard {
+  background: var(--color-card); border: 1px solid var(--color-border);
+  border-radius: var(--radius-md); padding: var(--space-3) var(--space-4);
+  box-shadow: 0 1px 2px rgba(15,23,42,0.04);
+}
+.pcard-hdr {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: var(--space-2);
+}
+.pcard-hdr h2 {
+  margin: 0; font-size: 0.85rem; font-weight: 700;
+  text-transform: uppercase; letter-spacing: 0.04em; color: var(--color-secondary);
+}
+.mode-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+}
+.mode-btn {
+  display: flex; align-items: center; gap: 6px;
+  border: 1px solid var(--color-border); background: #fff; color: var(--color-fg);
+  padding: 8px 10px; border-radius: var(--radius-sm); font-size: 0.8rem; font-weight: 600;
+  cursor: pointer; text-align: left; transition: all 0.15s;
+}
+.mode-btn:hover { background: var(--color-muted); border-color: #CBD5E1; }
+.mode-btn.active {
+  background: var(--color-accent-soft); border-color: var(--color-accent); color: var(--color-success-fg);
+}
+.form-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2);
+}
+.fld { display: flex; flex-direction: column; gap: 4px; }
+.fld.span-2 { grid-column: span 2; }
+.fld label { font-size: 0.75rem; font-weight: 600; color: var(--color-muted-fg); }
+.fld input, .fld select {
+  width: 100%; padding: 7px 9px; border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm); font-size: 0.83rem; font-family: inherit;
+  background: #fff; color: var(--color-fg);
+}
+.fld input:focus, .fld select:focus { outline: 2px solid var(--color-accent); outline-offset: -1px; }
+.checks-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin-top: var(--space-2);
+}
+.chk {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 0.78rem; color: var(--color-fg); cursor: pointer;
+}
+.chk input { margin: 0; accent-color: var(--color-accent); }
+.hint { margin: var(--space-2) 0 0; font-size: 0.74rem; color: var(--color-muted-fg); }
+
+.preview-col {
+  display: flex; flex-direction: column; gap: var(--space-3); min-width: 0;
+}
+.preview-bar {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+  background: var(--color-card); border: 1px solid var(--color-border);
+  border-radius: var(--radius-md); padding: 8px 14px;
+}
+.preview-meta { font-size: 0.82rem; color: var(--color-secondary); font-weight: 600; }
+.preview-stage {
+  background: #E2E8F0; border-radius: var(--radius-md);
+  padding: var(--space-4); overflow-x: auto;
+  display: flex; justify-content: center;
+}
+.a4-sheet {
+  width: 210mm; min-height: 297mm;
+  background: #fff; color: #0F172A;
+  padding: 12mm 12mm;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+  font-size: 10pt; line-height: 1.38;
+}
+.a4-sheet.landscape { width: 297mm; min-height: 210mm; }
+.a4-sheet.font-compact { font-size: 8.8pt; }
+.a4-sheet.font-large { font-size: 11pt; }
+
+/* A4 Document Typography */
+.doc-hdr {
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
+  border-bottom: 2px solid #0F172A; padding-bottom: 8px; margin-bottom: 10px;
+}
+.doc-shop-name { font-size: 1.35em; font-weight: 800; margin: 0; letter-spacing: -0.01em; }
+.doc-shop-sub { font-size: 0.82em; color: #475569; white-space: pre-line; margin-top: 2px; }
+.doc-title-box { text-align: right; }
+.doc-title {
+  font-size: 1.15em; font-weight: 800; text-transform: uppercase;
+  letter-spacing: 0.04em; margin: 0; color: #0F172A;
+}
+.doc-subtitle { font-size: 0.82em; color: #475569; margin-top: 2px; }
+
+.doc-meta-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px;
+  background: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 4px;
+  padding: 8px 10px; margin-bottom: 10px; font-size: 0.88em;
+}
+.doc-meta-col p { margin: 2px 0; }
+.doc-meta-col strong { color: #1E293B; }
+
+.kpi-strip {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap: 8px;
+  margin-bottom: 10px;
+}
+.kpi-box {
+  border: 1px solid #CBD5E1; border-radius: 4px; padding: 6px 8px; background: #F8FAFC;
+}
+.kpi-lbl { font-size: 0.74em; text-transform: uppercase; color: #475569; font-weight: 700; }
+.kpi-val { font-size: 1.08em; font-weight: 800; color: #0F172A; margin-top: 2px; }
+
+table.a4-table {
+  width: 100%; border-collapse: collapse; margin-bottom: 10px; font-size: 0.88em;
+}
+table.a4-table thead { display: table-header-group; }
+table.a4-table tr { break-inside: avoid; page-break-inside: avoid; }
+table.a4-table th {
+  background: #1E293B; color: #fff; font-weight: 700; text-align: left;
+  padding: 5px 6px; border: 1px solid #1E293B; font-size: 0.86em;
+  white-space: nowrap;
+}
+table.a4-table td {
+  padding: 4px 6px; border: 1px solid #CBD5E1; vertical-align: top;
+}
+table.a4-table tbody tr:nth-child(even) td { background: #F8FAFC; }
+table.a4-table tfoot td {
+  background: #F1F5F9; font-weight: 700; border-top: 2px solid #0F172A;
+}
+.num { text-align: right !important; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.center { text-align: center !important; }
+.muted { color: #64748B; }
+.badge-pill {
+  display: inline-block; padding: 1px 6px; border-radius: 999px;
+  font-size: 0.78em; font-weight: 700; background: #E2E8F0; color: #1E293B;
+}
+.badge-low { background: #FEF3C7; color: #92400E; }
+.badge-out { background: #FEE2E2; color: #991B1B; }
+
+.inv-totals-wrap {
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
+  margin-top: 6px; break-inside: avoid;
+}
+.inv-pay-box { font-size: 0.86em; flex: 1; }
+.inv-pay-box p { margin: 2px 0; }
+.inv-sum-table { width: 250px; border-collapse: collapse; font-size: 0.9em; }
+.inv-sum-table td { padding: 4px 6px; border: 1px solid #CBD5E1; }
+.inv-sum-table tr.grand td {
+  font-weight: 800; font-size: 1.06em; background: #1E293B; color: #fff; border-color: #1E293B;
+}
+.doc-footer {
+  margin-top: 14px; padding-top: 8px; border-top: 1px dashed #94A3B8;
+  display: flex; justify-content: space-between; align-items: flex-end; gap: 16px;
+  font-size: 0.84em; color: #475569; break-inside: avoid;
+}
+.sig-box { text-align: right; min-width: 170px; }
+.sig-line { border-top: 1px solid #334155; margin-top: 28px; padding-top: 3px; font-weight: 600; color: #0F172A; }
+.empty-state {
+  text-align: center; padding: 48px 20px; color: #64748B; border: 1px dashed #CBD5E1; border-radius: 6px;
+}
+
+@media print {
+  body { background: #fff !important; }
+  .no-print { display: none !important; }
+  .print-wrap { display: block !important; padding: 0 !important; margin: 0 !important; }
+  .preview-stage { background: #fff !important; padding: 0 !important; overflow: visible !important; display: block !important; }
+  .a4-sheet, .a4-sheet.landscape {
+    width: 100% !important; min-height: auto !important;
+    padding: 0 !important; margin: 0 !important; box-shadow: none !important;
+  }
+  table.a4-table th { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .inv-sum-table tr.grand td, .kpi-box, table.a4-table tbody tr:nth-child(even) td {
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+}
+</style>
+<style id="pDynamicPageStyle">@page { size: A4 portrait; margin: 10mm; }</style>
+</head><body><div id="app">
+<header class="topbar no-print">
+  <div class="topbar-left">
+    <div class="brand"><h1>FastBill</h1></div>
+    <nav class="top-nav" aria-label="Primary">
+      <a href="/pos" class="nav-tab" id="pNavPos" style="display:none">POS</a>
+      <a href="/stock" class="nav-tab" id="pNavStock" style="display:none">Stock</a>
+      <a href="/labels" class="nav-tab" id="pNavLabels" style="display:none">Labels</a>
+      <a href="/print" class="nav-tab active">Print</a>
+      <a href="/dashboard" class="nav-tab" id="pNavDash" style="display:none">Dashboard</a>
+      <a href="/users" class="nav-tab" id="pNavUsers" style="display:none">Users</a>
+    </nav>
+  </div>
+  <div class="topbar-right">
+    <button type="button" class="btn primary" id="pPrintBtn">
+      <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/></svg>
+      Print A4
+    </button>
+    <div class="user-chip">
+      <span class="user-avatar" id="pUserAvatar">U</span>
+      <span class="user-meta">
+        <span class="user-name" id="pUserBadge">User</span>
+        <span class="user-role" id="pUserRole"></span>
+      </span>
+      <button type="button" class="btn-logout" id="pLogoutBtn" title="Sign out" aria-label="Logout">
+        <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main class="print-wrap">
+  <aside class="controls-col no-print" aria-label="A4 Print Sections and Filters">
+    <div class="pcard">
+      <div class="pcard-hdr">
+        <h2>Print Section</h2>
+        <a href="/labels" class="btn secondary sm" id="pLabelsShortcut" style="display:none">Sticker Labels →</a>
+      </div>
+      <div class="mode-grid" id="pModeGrid">
+        <button type="button" class="mode-btn" data-mode="sale" data-roles="cashier,owner,admin">Sales Invoice</button>
+        <button type="button" class="mode-btn" data-mode="sales-list" data-roles="cashier,owner,admin">Sales List</button>
+        <button type="button" class="mode-btn" data-mode="purchase" data-roles="stock_refiller,stock_manager,owner,admin">Purchase Bill</button>
+        <button type="button" class="mode-btn" data-mode="purchases-list" data-roles="stock_refiller,stock_manager,owner,admin">Purchase List</button>
+        <button type="button" class="mode-btn" data-mode="products" data-roles="cashier,stock_refiller,stock_manager,owner,admin">Product List</button>
+        <button type="button" class="mode-btn" data-mode="low-stock" data-roles="stock_refiller,stock_manager,owner,admin">Low Stock</button>
+        <button type="button" class="mode-btn" data-mode="movements" data-roles="stock_refiller,stock_manager,owner,admin">Stock Summary</button>
+        <button type="button" class="mode-btn" data-mode="customers" data-roles="cashier,owner,admin">Customers / Credit</button>
+      </div>
+    </div>
+
+    <div class="pcard" id="pFilterCard">
+      <div class="pcard-hdr">
+        <h2 id="pFilterTitle">Filters</h2>
+        <button type="button" class="btn secondary sm" id="pRefreshBtn">Refresh</button>
+      </div>
+      <div id="pFilterBody"></div>
+    </div>
+
+    <div class="pcard">
+      <div class="pcard-hdr"><h2>A4 Layout</h2></div>
+      <div class="form-grid">
+        <div class="fld">
+          <label for="pOrient">Orientation</label>
+          <select id="pOrient">
+            <option value="portrait">A4 Portrait</option>
+            <option value="landscape">A4 Landscape</option>
+          </select>
+        </div>
+        <div class="fld">
+          <label for="pFontSize">Text Size</label>
+          <select id="pFontSize">
+            <option value="compact">Compact (8.8pt)</option>
+            <option value="normal" selected>Standard (10pt)</option>
+            <option value="large">Large (11pt)</option>
+          </select>
+        </div>
+      </div>
+      <div class="checks-grid">
+        <label class="chk"><input type="checkbox" id="pShowHeader" checked> Shop header</label>
+        <label class="chk"><input type="checkbox" id="pShowSummary" checked> Summary totals</label>
+        <label class="chk"><input type="checkbox" id="pShowSig" checked> Signature / Footer</label>
+      </div>
+      <p class="hint">In browser print dialog, choose <strong>Paper: A4</strong> and <strong>Margins: Default (10mm)</strong>.</p>
+    </div>
+  </aside>
+
+  <section class="preview-col" aria-label="A4 Print Preview">
+    <div class="preview-bar no-print">
+      <div class="preview-meta" id="pStatusMeta">Loading…</div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button type="button" class="btn secondary sm" id="pExportCsvBtn" style="display:none">Export CSV</button>
+        <button type="button" class="btn primary sm" id="pPrintBtn2">Print / Save PDF</button>
+      </div>
+    </div>
+    <div class="preview-stage">
+      <article class="a4-sheet" id="pSheet">
+        <div class="empty-state">Loading FastBill print view…</div>
+      </article>
+    </div>
+  </section>
+</main>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function money(n) {
+  const v = Number(n || 0);
+  return '₹' + v.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function fmtQty(q, unit) {
+  const n = Number(q || 0);
+  const s = Number.isInteger(n) ? String(n) : n.toFixed(3).replace(/\.?0+$/, '');
+  return unit ? s + ' ' + unit : s;
+}
+async function api(url, opts = {}) {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    ...opts,
+  });
+  if (res.status === 401) { window.location.href = '/login'; throw new Error('Login required'); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+
+const state = {
+  me: null,
+  shop: {},
+  mode: 'sale',
+  salesList: [],
+  purchasesList: [],
+  products: [],
+  lowStock: [],
+  stockSummary: null,
+  customers: [],
+  selectedSale: null,
+  selectedPurchase: null,
+  filters: {
+    saleSearch: '',
+    saleId: '',
+    salesFrom: '',
+    salesTo: '',
+    salesSearch: '',
+    salesPay: '',
+    purchaseSearch: '',
+    purchaseId: '',
+    purchFrom: '',
+    purchTo: '',
+    purchSearch: '',
+    prodSearch: '',
+    prodCat: '',
+    prodStock: 'all',
+    prodPricedOnly: false,
+    prodInactive: false,
+    prodSort: 'name',
+    prodLimit: 500,
+    prodCols: { sku: true, barcode: false, category: true, hsn: true, bin: false, cost: true, price: true, stock: true, value: false },
+    custSearch: '',
+    custCreditOnly: false,
+  },
+};
+
+function todayIso() {
+  const d = new Date();
+  return d.toISOString().slice(0, 10);
+}
+function daysAgoIso(days) {
+  const d = new Date(Date.now() - days * 86400000);
+  return d.toISOString().slice(0, 10);
+}
+
+function applyRoleUi(me) {
+  const r = me.role;
+  $('pUserBadge').textContent = me.display_name || me.username;
+  $('pUserRole').textContent = me.role_label || r;
+  $('pUserAvatar').textContent = (me.display_name || 'U').charAt(0).toUpperCase();
+  const canPos = ['cashier', 'owner', 'admin'].includes(r);
+  const canStock = ['stock_refiller', 'stock_manager', 'owner', 'admin'].includes(r);
+  const canLabels = ['stock_manager', 'admin'].includes(r);
+  const isOwnerAdmin = ['owner', 'admin'].includes(r);
+  $('pNavPos').style.display = canPos ? '' : 'none';
+  $('pNavStock').style.display = canStock ? '' : 'none';
+  $('pNavLabels').style.display = canLabels ? '' : 'none';
+  $('pLabelsShortcut').style.display = canLabels ? '' : 'none';
+  $('pNavDash').style.display = isOwnerAdmin ? '' : 'none';
+  $('pNavUsers').style.display = r === 'admin' ? '' : 'none';
+
+  document.querySelectorAll('#pModeGrid .mode-btn').forEach(btn => {
+    const allowed = (btn.dataset.roles || '').split(',').includes(r);
+    btn.style.display = allowed ? '' : 'none';
+  });
+}
+
+function shopHeaderHtml(title, subtitle) {
+  if (!$('pShowHeader').checked) {
+    return `<div class="doc-hdr"><div><h2 class="doc-title" style="text-align:left">${esc(title)}</h2></div><div class="doc-subtitle">${esc(subtitle)}</div></div>`;
+  }
+  const s = state.shop || {};
+  const name = s.shop_name || s.name || 'FastBill';
+  const hdr = s.receipt_header || '';
+  return `
+    <div class="doc-hdr">
+      <div>
+        <h1 class="doc-shop-name">${esc(name)}</h1>
+        ${hdr ? `<div class="doc-shop-sub">${esc(hdr.replace(/\|/g, '\n'))}</div>` : ''}
+      </div>
+      <div class="doc-title-box">
+        <div class="doc-title">${esc(title)}</div>
+        <div class="doc-subtitle">${esc(subtitle)}</div>
+      </div>
+    </div>`;
+}
+
+function docFooterHtml(noteText) {
+  if (!$('pShowSig').checked) return '';
+  const ftr = (state.shop && state.shop.receipt_footer) || 'Thank you!';
+  return `
+    <div class="doc-footer">
+      <div>${esc(noteText || ftr)}<br><span class="muted">Printed: ${esc(new Date().toLocaleString('en-IN'))}</span></div>
+      <div class="sig-box"><div class="sig-line">Authorized Signature</div></div>
+    </div>`;
+}
+
+function renderFilters() {
+  const f = state.filters;
+  const el = $('pFilterBody');
+  const m = state.mode;
+  $('pExportCsvBtn').style.display = (m === 'products' || m === 'sales-list' || m === 'purchases-list' || m === 'low-stock' || m === 'customers') ? '' : 'none';
+
+  if (m === 'sale') {
+    $('pFilterTitle').textContent = 'Select Sales Invoice';
+    const opts = state.salesList.map(s =>
+      `<option value="${s.id}" ${String(f.saleId) === String(s.id) ? 'selected' : ''}>${esc(s.invoice_no)} · ${esc(s.created_at.slice(0,16))} · ${money(s.total)}${s.customer_name ? ' · ' + esc(s.customer_name) : ''}</option>`
+    ).join('');
+    el.innerHTML = `
+      <div class="form-grid">
+        <div class="fld span-2"><label for="fSaleSearch">Search Invoice / Customer</label><input id="fSaleSearch" value="${esc(f.saleSearch)}" placeholder="INV-..., name, phone"></div>
+        <div class="fld span-2"><label for="fSaleSel">Invoice</label><select id="fSaleSel">${opts || '<option value="">No invoices found</option>'}</select></div>
+      </div>`;
+    $('fSaleSearch').onchange = async e => { f.saleSearch = e.target.value; await loadSalesListForPicker(); };
+    $('fSaleSel').onchange = async e => { f.saleId = e.target.value; await loadSelectedSale(); };
+  } else if (m === 'sales-list') {
+    $('pFilterTitle').textContent = 'Sales Register Filters';
+    el.innerHTML = `
+      <div class="form-grid">
+        <div class="fld"><label for="fSalesFrom">From Date</label><input type="date" id="fSalesFrom" value="${esc(f.salesFrom)}"></div>
+        <div class="fld"><label for="fSalesTo">To Date</label><input type="date" id="fSalesTo" value="${esc(f.salesTo)}"></div>
+        <div class="fld span-2"><label for="fSalesSearch">Search Invoice / Customer</label><input id="fSalesSearch" value="${esc(f.salesSearch)}" placeholder="Invoice #, customer, phone"></div>
+        <div class="fld span-2"><label for="fSalesPay">Payment Type</label>
+          <select id="fSalesPay">
+            <option value="">All Methods</option>
+            <option value="cash" ${f.salesPay==='cash'?'selected':''}>Cash</option>
+            <option value="upi" ${f.salesPay==='upi'?'selected':''}>UPI</option>
+            <option value="card" ${f.salesPay==='card'?'selected':''}>Card</option>
+            <option value="credit" ${f.salesPay==='credit'?'selected':''}>Credit</option>
+          </select>
+        </div>
+      </div>`;
+    $('fSalesFrom').onchange = e => { f.salesFrom = e.target.value; loadSalesRegister(); };
+    $('fSalesTo').onchange = e => { f.salesTo = e.target.value; loadSalesRegister(); };
+    $('fSalesSearch').oninput = e => { f.salesSearch = e.target.value; loadSalesRegister(); };
+    $('fSalesPay').onchange = e => { f.salesPay = e.target.value; renderSheet(); };
+  } else if (m === 'purchase') {
+    $('pFilterTitle').textContent = 'Select Purchase Bill';
+    const opts = state.purchasesList.map(p =>
+      `<option value="${p.id}" ${String(f.purchaseId) === String(p.id) ? 'selected' : ''}>${esc(p.purchase_no)} · ${esc(p.created_at.slice(0,16))} · ${money(p.total_cost)}${p.supplier_name ? ' · ' + esc(p.supplier_name) : ''}</option>`
+    ).join('');
+    el.innerHTML = `
+      <div class="form-grid">
+        <div class="fld span-2"><label for="fPurchSearch">Search Purchase / Supplier</label><input id="fPurchSearch" value="${esc(f.purchaseSearch)}" placeholder="PUR-..., supplier, bill #"></div>
+        <div class="fld span-2"><label for="fPurchSel">Purchase Bill</label><select id="fPurchSel">${opts || '<option value="">No purchases found</option>'}</select></div>
+      </div>`;
+    $('fPurchSearch').onchange = async e => { f.purchaseSearch = e.target.value; await loadPurchasesListForPicker(); };
+    $('fPurchSel').onchange = async e => { f.purchaseId = e.target.value; await loadSelectedPurchase(); };
+  } else if (m === 'purchases-list') {
+    $('pFilterTitle').textContent = 'Purchase Register Filters';
+    el.innerHTML = `
+      <div class="form-grid">
+        <div class="fld"><label for="fPurchFrom">From Date</label><input type="date" id="fPurchFrom" value="${esc(f.purchFrom)}"></div>
+        <div class="fld"><label for="fPurchTo">To Date</label><input type="date" id="fPurchTo" value="${esc(f.purchTo)}"></div>
+        <div class="fld span-2"><label for="fPurchListSearch">Search Supplier / Bill #</label><input id="fPurchListSearch" value="${esc(f.purchSearch)}" placeholder="PUR-..., supplier, invoice"></div>
+      </div>`;
+    $('fPurchFrom').onchange = e => { f.purchFrom = e.target.value; loadPurchasesRegister(); };
+    $('fPurchTo').onchange = e => { f.purchTo = e.target.value; loadPurchasesRegister(); };
+    $('fPurchListSearch').oninput = e => { f.purchSearch = e.target.value; loadPurchasesRegister(); };
+  } else if (m === 'products') {
+    $('pFilterTitle').textContent = 'Product List Filters';
+    const cats = [...new Set(state.products.map(p => (p.category || '').trim()).filter(Boolean))].sort();
+    const catOpts = cats.map(c => `<option value="${esc(c)}" ${f.prodCat === c ? 'selected' : ''}>${esc(c)}</option>`).join('');
+    el.innerHTML = `
+      <div class="form-grid">
+        <div class="fld span-2"><label for="fProdSearch">Search Name / SKU / Barcode / Bin</label><input id="fProdSearch" value="${esc(f.prodSearch)}" placeholder="Filter products…"></div>
+        <div class="fld span-2"><label for="fProdCat">Category</label><select id="fProdCat"><option value="">All Categories</option>${catOpts}</select></div>
+        <div class="fld"><label for="fProdStock">Stock Filter</label>
+          <select id="fProdStock">
+            <option value="all" ${f.prodStock==='all'?'selected':''}>All Items</option>
+            <option value="in" ${f.prodStock==='in'?'selected':''}>In Stock (&gt; 0)</option>
+            <option value="low" ${f.prodStock==='low'?'selected':''}>Low Stock</option>
+            <option value="out" ${f.prodStock==='out'?'selected':''}>Out of Stock (0)</option>
+          </select>
+        </div>
+        <div class="fld"><label for="fProdSort">Sort By</label>
+          <select id="fProdSort">
+            <option value="name" ${f.prodSort==='name'?'selected':''}>Name</option>
+            <option value="category" ${f.prodSort==='category'?'selected':''}>Category</option>
+            <option value="sku" ${f.prodSort==='sku'?'selected':''}>SKU</option>
+            <option value="stock" ${f.prodSort==='stock'?'selected':''}>Stock (Low→High)</option>
+            <option value="price" ${f.prodSort==='price'?'selected':''}>Sale Price (High→Low)</option>
+          </select>
+        </div>
+        <div class="fld span-2"><label for="fProdLimit">Max Rows to Print</label>
+          <select id="fProdLimit">
+            <option value="100" ${f.prodLimit===100?'selected':''}>First 100 rows</option>
+            <option value="250" ${f.prodLimit===250?'selected':''}>First 250 rows</option>
+            <option value="500" ${f.prodLimit===500?'selected':''}>First 500 rows</option>
+            <option value="1000" ${f.prodLimit===1000?'selected':''}>First 1,000 rows</option>
+            <option value="10000" ${f.prodLimit===10000?'selected':''}>All matching rows</option>
+          </select>
+        </div>
+      </div>
+      <div class="checks-grid">
+        <label class="chk"><input type="checkbox" id="fProdPriced" ${f.prodPricedOnly?'checked':''}> Priced only (&gt; ₹0)</label>
+        <label class="chk"><input type="checkbox" id="fProdInactive" ${f.prodInactive?'checked':''}> Include inactive</label>
+        <label class="chk"><input type="checkbox" data-pcol="sku" ${f.prodCols.sku?'checked':''}> Col: SKU</label>
+        <label class="chk"><input type="checkbox" data-pcol="barcode" ${f.prodCols.barcode?'checked':''}> Col: Barcode</label>
+        <label class="chk"><input type="checkbox" data-pcol="category" ${f.prodCols.category?'checked':''}> Col: Category</label>
+        <label class="chk"><input type="checkbox" data-pcol="hsn" ${f.prodCols.hsn?'checked':''}> Col: HSN</label>
+        <label class="chk"><input type="checkbox" data-pcol="bin" ${f.prodCols.bin?'checked':''}> Col: Bin</label>
+        <label class="chk"><input type="checkbox" data-pcol="cost" ${f.prodCols.cost?'checked':''}> Col: Cost</label>
+        <label class="chk"><input type="checkbox" data-pcol="price" ${f.prodCols.price?'checked':''}> Col: Price</label>
+        <label class="chk"><input type="checkbox" data-pcol="stock" ${f.prodCols.stock?'checked':''}> Col: Stock</label>
+        <label class="chk"><input type="checkbox" data-pcol="value" ${f.prodCols.value?'checked':''}> Col: Stock Val</label>
+      </div>`;
+    $('fProdSearch').oninput = e => { f.prodSearch = e.target.value; renderSheet(); };
+    $('fProdCat').onchange = e => { f.prodCat = e.target.value; renderSheet(); };
+    $('fProdStock').onchange = e => { f.prodStock = e.target.value; renderSheet(); };
+    $('fProdSort').onchange = e => { f.prodSort = e.target.value; renderSheet(); };
+    $('fProdLimit').onchange = e => { f.prodLimit = Number(e.target.value) || 500; renderSheet(); };
+    $('fProdPriced').onchange = e => { f.prodPricedOnly = e.target.checked; renderSheet(); };
+    $('fProdInactive').onchange = async e => { f.prodInactive = e.target.checked; await loadProducts(); };
+    el.querySelectorAll('[data-pcol]').forEach(cb => {
+      cb.onchange = () => { f.prodCols[cb.dataset.pcol] = cb.checked; renderSheet(); };
+    });
+  } else if (m === 'low-stock') {
+    $('pFilterTitle').textContent = 'Low Stock Report';
+    el.innerHTML = `<p class="hint" style="margin-top:0">Lists all active products where current stock is at or below the low-stock threshold.</p>`;
+  } else if (m === 'movements') {
+    $('pFilterTitle').textContent = 'Stock Summary & Movements';
+    el.innerHTML = `<p class="hint" style="margin-top:0">Prints inventory valuation KPIs and the 30 most recent stock adjustments/movements.</p>`;
+  } else if (m === 'customers') {
+    $('pFilterTitle').textContent = 'Customer & Credit Filters';
+    el.innerHTML = `
+      <div class="form-grid">
+        <div class="fld span-2"><label for="fCustSearch">Search Name / Phone / Tax ID</label><input id="fCustSearch" value="${esc(f.custSearch)}" placeholder="Filter customers…"></div>
+      </div>
+      <div class="checks-grid">
+        <label class="chk"><input type="checkbox" id="fCustCred" ${f.custCreditOnly?'checked':''}> Credit balance &gt; ₹0 only</label>
+      </div>`;
+    $('fCustSearch').oninput = e => { f.custSearch = e.target.value; renderSheet(); };
+    $('fCustCred').onchange = e => { f.custCreditOnly = e.target.checked; renderSheet(); };
+  }
+}
+
+function getFilteredProducts() {
+  const f = state.filters;
+  const q = f.prodSearch.trim().toLowerCase();
+  let list = state.products.filter(p => {
+    if (f.prodCat && (p.category || '').trim() !== f.prodCat) return false;
+    const qty = Number(p.quantity || 0);
+    const thr = Number(p.low_stock_threshold || 0);
+    if (f.prodStock === 'in' && qty <= 0) return false;
+    if (f.prodStock === 'low' && qty > thr) return false;
+    if (f.prodStock === 'out' && qty > 0) return false;
+    if (f.prodPricedOnly && Number(p.sale_price || 0) <= 0) return false;
+    if (q) {
+      const hay = [p.name, p.sku, p.barcode, p.category, p.bin_location, p.hsn_code].join(' ').toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  if (f.prodSort === 'category') list.sort((a,b) => (a.category||'').localeCompare(b.category||'') || a.name.localeCompare(b.name));
+  else if (f.prodSort === 'sku') list.sort((a,b) => (a.sku||'').localeCompare(b.sku||''));
+  else if (f.prodSort === 'stock') list.sort((a,b) => Number(a.quantity||0) - Number(b.quantity||0));
+  else if (f.prodSort === 'price') list.sort((a,b) => Number(b.sale_price||0) - Number(a.sale_price||0));
+  else list.sort((a,b) => a.name.localeCompare(b.name));
+  return list;
+}
+
+function renderSheet() {
+  const sheet = $('pSheet');
+  const orient = $('pOrient').value;
+  const fontSize = $('pFontSize').value;
+  sheet.className = 'a4-sheet'
+    + (orient === 'landscape' ? ' landscape' : '')
+    + (fontSize === 'compact' ? ' font-compact' : fontSize === 'large' ? ' font-large' : '');
+  $('pDynamicPageStyle').textContent = `@page { size: A4 ${orient}; margin: 10mm; }`;
+
+  const showSum = $('pShowSummary').checked;
+  const m = state.mode;
+
+  if (m === 'sale') {
+    const d = state.selectedSale;
+    if (!d || !d.sale) {
+      sheet.innerHTML = shopHeaderHtml('Sales Invoice', 'A4 Print') + '<div class="empty-state">Select a sales invoice from the left panel to preview and print.</div>';
+      $('pStatusMeta').textContent = 'No invoice selected';
+      return;
+    }
+    const s = d.sale;
+    const items = d.items || [];
+    const pmts = d.payments || [];
+    const rowsHtml = items.map((it, idx) => `
+      <tr>
+        <td class="center tnum">${idx + 1}</td>
+        <td><strong>${esc(it.name)}</strong>${it.sku ? `<div class="muted" style="font-size:0.8em">SKU: ${esc(it.sku)}</div>` : ''}</td>
+        <td class="center tnum">${esc(it.hsn_code || '—')}</td>
+        <td class="num">${esc(fmtQty(it.quantity, it.unit))}${it.weight ? `<div class="muted" style="font-size:0.8em">${Number(it.weight).toFixed(3)} wt</div>` : ''}</td>
+        <td class="num">${money(it.unit_price)}</td>
+        <td class="num">${Number(it.tax_amount || 0) > 0 ? money(it.tax_amount) : '—'}</td>
+        <td class="num"><strong>${money(it.line_total)}</strong></td>
+      </tr>`).join('');
+    const halfTax = Number(s.tax_amount || 0) / 2;
+    const pmtText = pmts.length
+      ? pmts.map(p => `${p.type.toUpperCase()}: ${money(p.amount)}`).join(' · ')
+      : String(s.payment_type || '').toUpperCase();
+    sheet.innerHTML = `
+      ${shopHeaderHtml('Sales Invoice', s.invoice_no)}
+      <div class="doc-meta-grid">
+        <div class="doc-meta-col">
+          <p><strong>Invoice No:</strong> <span class="tnum">${esc(s.invoice_no)}</span></p>
+          <p><strong>Date:</strong> <span class="tnum">${esc(s.created_at)}</span></p>
+          ${s.cashier ? `<p><strong>Cashier:</strong> ${esc(s.cashier)}</p>` : ''}
+        </div>
+        <div class="doc-meta-col">
+          <p><strong>Customer:</strong> ${esc(s.customer_name || 'Walk-in Customer')}</p>
+          ${s.customer_phone ? `<p><strong>Phone:</strong> <span class="tnum">${esc(s.customer_phone)}</span></p>` : ''}
+          <p><strong>Payment:</strong> ${esc(pmtText)}</p>
+        </div>
+      </div>
+      <table class="a4-table">
+        <thead><tr><th class="center" style="width:32px">#</th><th>Item Description</th><th class="center" style="width:65px">HSN</th><th class="num" style="width:85px">Qty</th><th class="num" style="width:85px">Rate</th><th class="num" style="width:75px">Tax</th><th class="num" style="width:95px">Amount</th></tr></thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+      <div class="inv-totals-wrap">
+        <div class="inv-pay-box">
+          <p><strong>Total Items:</strong> ${items.length}</p>
+          <p><strong>Payment Mode:</strong> ${esc(pmtText)}</p>
+          ${Number(s.amount_tendered || 0) > 0 ? `<p><strong>Amount Tendered:</strong> ${money(s.amount_tendered)} &nbsp;|&nbsp; <strong>Change:</strong> ${money(s.change_due)}</p>` : ''}
+        </div>
+        <table class="inv-sum-table">
+          <tr><td>Subtotal</td><td class="num">${money(s.subtotal)}</td></tr>
+          ${Number(s.tax_amount || 0) > 0 ? `<tr><td>CGST</td><td class="num">${money(halfTax)}</td></tr><tr><td>SGST</td><td class="num">${money(s.tax_amount - halfTax)}</td></tr>` : ''}
+          ${Number(s.discount_amount || 0) > 0 ? `<tr><td>Discount</td><td class="num">-${money(s.discount_amount)}</td></tr>` : ''}
+          ${Math.abs(Number(s.round_off || 0)) > 0.004 ? `<tr><td>Round Off</td><td class="num">${Number(s.round_off) >= 0 ? '+' : '-'}${money(Math.abs(s.round_off)).replace('₹','')}</td></tr>` : ''}
+          <tr class="grand"><td>Grand Total</td><td class="num">${money(s.total)}</td></tr>
+        </table>
+      </div>
+      ${docFooterHtml()}`;
+    $('pStatusMeta').textContent = `${s.invoice_no} · ${items.length} line(s) · ${money(s.total)}`;
+  } else if (m === 'sales-list') {
+    const f = state.filters;
+    const rows = state.salesList.filter(s => !f.salesPay || String(s.payment_type || '').toLowerCase().includes(f.salesPay));
+    const rangeLabel = (f.salesFrom || f.salesTo) ? `${f.salesFrom || 'Start'} to ${f.salesTo || 'Today'}` : 'Recent 100+ Invoices';
+    const totSub = rows.reduce((a,b) => a + Number(b.subtotal || 0), 0);
+    const totTax = rows.reduce((a,b) => a + Number(b.tax_amount || 0), 0);
+    const totDisc = rows.reduce((a,b) => a + Number(b.discount_amount || 0), 0);
+    const totGrand = rows.reduce((a,b) => a + Number(b.total || 0), 0);
+    const kpiHtml = showSum ? `
+      <div class="kpi-strip">
+        <div class="kpi-box"><div class="kpi-lbl">Invoices</div><div class="kpi-val tnum">${rows.length}</div></div>
+        <div class="kpi-box"><div class="kpi-lbl">Subtotal</div><div class="kpi-val tnum">${money(totSub)}</div></div>
+        <div class="kpi-box"><div class="kpi-lbl">GST / Tax</div><div class="kpi-val tnum">${money(totTax)}</div></div>
+        <div class="kpi-box"><div class="kpi-lbl">Discount</div><div class="kpi-val tnum">${money(totDisc)}</div></div>
+        <div class="kpi-box"><div class="kpi-lbl">Net Sales</div><div class="kpi-val tnum">${money(totGrand)}</div></div>
+      </div>` : '';
+    const trs = rows.map((s, i) => `
+      <tr>
+        <td class="center tnum">${i + 1}</td>
+        <td class="tnum"><strong>${esc(s.invoice_no)}</strong></td>
+        <td class="tnum">${esc(s.created_at.slice(0, 16))}</td>
+        <td>${esc(s.customer_name || 'Walk-in')}</td>
+        <td>${esc(String(s.payment_type || '').toUpperCase())}</td>
+        <td class="num">${money(s.subtotal)}</td>
+        <td class="num">${money(s.tax_amount)}</td>
+        <td class="num">${money(s.discount_amount)}</td>
+        <td class="num"><strong>${money(s.total)}</strong></td>
+      </tr>`).join('');
+    sheet.innerHTML = `
+      ${shopHeaderHtml('Sales Register', rangeLabel)}
+      ${kpiHtml}
+      ${rows.length ? `
+        <table class="a4-table">
+          <thead><tr><th class="center">#</th><th>Invoice No</th><th>Date & Time</th><th>Customer</th><th>Payment</th><th class="num">Subtotal</th><th class="num">Tax</th><th class="num">Disc</th><th class="num">Total</th></tr></thead>
+          <tbody>${trs}</tbody>
+          <tfoot><tr><td colspan="5">Total (${rows.length} invoices)</td><td class="num">${money(totSub)}</td><td class="num">${money(totTax)}</td><td class="num">${money(totDisc)}</td><td class="num">${money(totGrand)}</td></tr></tfoot>
+        </table>` : '<div class="empty-state">No sales match the current filter.</div>'}
+      ${docFooterHtml('Sales Summary Report')}`;
+    $('pStatusMeta').textContent = `${rows.length} sales · Total ${money(totGrand)}`;
+  } else if (m === 'purchase') {
+    const d = state.selectedPurchase;
+    if (!d || !d.purchase) {
+      sheet.innerHTML = shopHeaderHtml('Purchase Voucher', 'A4 Print') + '<div class="empty-state">Select a purchase bill from the left panel to preview and print.</div>';
+      $('pStatusMeta').textContent = 'No purchase bill selected';
+      return;
+    }
+    const p = d.purchase;
+    const items = d.items || [];
+    const rowsHtml = items.map((it, i) => `
+      <tr>
+        <td class="center tnum">${i + 1}</td>
+        <td><strong>${esc(it.name)}</strong>${it.sku ? `<div class="muted" style="font-size:0.8em">SKU: ${esc(it.sku)}</div>` : ''}</td>
+        <td class="num">${esc(fmtQty(it.quantity, it.unit))}</td>
+        <td class="num">${money(it.unit_cost)}</td>
+        <td class="num"><strong>${money(it.line_total)}</strong></td>
+      </tr>`).join('');
+    sheet.innerHTML = `
+      ${shopHeaderHtml('Purchase / Restock Bill', p.purchase_no)}
+      <div class="doc-meta-grid">
+        <div class="doc-meta-col">
+          <p><strong>Purchase No:</strong> <span class="tnum">${esc(p.purchase_no)}</span></p>
+          <p><strong>Date:</strong> <span class="tnum">${esc(p.created_at)}</span></p>
+        </div>
+        <div class="doc-meta-col">
+          <p><strong>Supplier:</strong> ${esc(p.supplier_name || '—')}</p>
+          <p><strong>Supplier Bill No:</strong> ${esc(p.supplier_invoice_no || '—')}</p>
+        </div>
+      </div>
+      <table class="a4-table">
+        <thead><tr><th class="center" style="width:36px">#</th><th>Item Description</th><th class="num" style="width:95px">Qty</th><th class="num" style="width:95px">Unit Cost</th><th class="num" style="width:110px">Line Total</th></tr></thead>
+        <tbody>${rowsHtml}</tbody>
+        <tfoot><tr><td colspan="4" class="num">Total Purchase Cost</td><td class="num">${money(p.total_cost)}</td></tr></tfoot>
+      </table>
+      ${p.notes ? `<p style="font-size:0.88em"><strong>Notes:</strong> ${esc(p.notes)}</p>` : ''}
+      ${docFooterHtml('Stock Received & Verified')}`;
+    $('pStatusMeta').textContent = `${p.purchase_no} · ${items.length} line(s) · ${money(p.total_cost)}`;
+  } else if (m === 'purchases-list') {
+    const f = state.filters;
+    const rows = state.purchasesList;
+    const rangeLabel = (f.purchFrom || f.purchTo) ? `${f.purchFrom || 'Start'} to ${f.purchTo || 'Today'}` : 'Recent Purchases';
+    const totCost = rows.reduce((a,b) => a + Number(b.total_cost || 0), 0);
+    const kpiHtml = showSum ? `
+      <div class="kpi-strip">
+        <div class="kpi-box"><div class="kpi-lbl">Purchase Bills</div><div class="kpi-val tnum">${rows.length}</div></div>
+        <div class="kpi-box"><div class="kpi-lbl">Total Purchase Cost</div><div class="kpi-val tnum">${money(totCost)}</div></div>
+      </div>` : '';
+    const trs = rows.map((p, i) => `
+      <tr>
+        <td class="center tnum">${i + 1}</td>
+        <td class="tnum"><strong>${esc(p.purchase_no)}</strong></td>
+        <td class="tnum">${esc(p.created_at.slice(0, 16))}</td>
+        <td>${esc(p.supplier_name || '—')}</td>
+        <td class="tnum">${esc(p.supplier_invoice_no || '—')}</td>
+        <td>${esc(p.notes || '')}</td>
+        <td class="num"><strong>${money(p.total_cost)}</strong></td>
+      </tr>`).join('');
+    sheet.innerHTML = `
+      ${shopHeaderHtml('Purchase Register', rangeLabel)}
+      ${kpiHtml}
+      ${rows.length ? `
+        <table class="a4-table">
+          <thead><tr><th class="center">#</th><th>Purchase No</th><th>Date</th><th>Supplier</th><th>Supplier Bill</th><th>Notes</th><th class="num">Total Cost</th></tr></thead>
+          <tbody>${trs}</tbody>
+          <tfoot><tr><td colspan="6">Total (${rows.length} bills)</td><td class="num">${money(totCost)}</td></tr></tfoot>
+        </table>` : '<div class="empty-state">No purchases match the current filter.</div>'}
+      ${docFooterHtml('Purchase Summary Report')}`;
+    $('pStatusMeta').textContent = `${rows.length} purchases · Total ${money(totCost)}`;
+  } else if (m === 'products') {
+    const f = state.filters;
+    const allMatched = getFilteredProducts();
+    const list = allMatched.slice(0, f.prodLimit);
+    const cols = f.prodCols;
+    const totUnits = list.reduce((a, p) => a + Math.max(0, Number(p.quantity || 0)), 0);
+    const totVal = list.reduce((a, p) => a + Math.max(0, Number(p.quantity || 0)) * Number(p.sale_price || 0), 0);
+    const subtitle = `${f.prodCat || 'All Categories'} · ${list.length}${allMatched.length > list.length ? ' of ' + allMatched.length : ''} items`;
+    const kpiHtml = showSum ? `
+      <div class="kpi-strip">
+        <div class="kpi-box"><div class="kpi-lbl">Items Printed</div><div class="kpi-val tnum">${list.length}</div></div>
+        <div class="kpi-box"><div class="kpi-lbl">Total Matching</div><div class="kpi-val tnum">${allMatched.length}</div></div>
+        <div class="kpi-box"><div class="kpi-lbl">Total Stock Qty</div><div class="kpi-val tnum">${totUnits.toLocaleString('en-IN')}</div></div>
+        <div class="kpi-box"><div class="kpi-lbl">Retail Stock Value</div><div class="kpi-val tnum">${money(totVal)}</div></div>
+      </div>` : '';
+    const ths = [
+      '<th class="center">#</th>',
+      cols.sku ? '<th>SKU</th>' : '',
+      cols.barcode ? '<th>Barcode</th>' : '',
+      '<th>Product Name</th>',
+      cols.category ? '<th>Category</th>' : '',
+      cols.hsn ? '<th class="center">HSN</th>' : '',
+      cols.bin ? '<th>Bin</th>' : '',
+      cols.cost ? '<th class="num">Cost</th>' : '',
+      cols.price ? '<th class="num">Price</th>' : '',
+      cols.stock ? '<th class="num">Stock</th>' : '',
+      cols.value ? '<th class="num">Value</th>' : '',
+    ].filter(Boolean).join('');
+    const trs = list.map((p, i) => {
+      const qty = Number(p.quantity || 0);
+      const val = Math.max(0, qty) * Number(p.sale_price || 0);
+      return `<tr>
+        <td class="center tnum">${i + 1}</td>
+        ${cols.sku ? `<td class="tnum">${esc(p.sku || '—')}</td>` : ''}
+        ${cols.barcode ? `<td class="tnum">${esc(p.barcode || '—')}</td>` : ''}
+        <td><strong>${esc(p.name)}</strong></td>
+        ${cols.category ? `<td>${esc(p.category || '—')}</td>` : ''}
+        ${cols.hsn ? `<td class="center tnum">${esc(p.hsn_code || '—')}</td>` : ''}
+        ${cols.bin ? `<td>${esc(p.bin_location || '—')}</td>` : ''}
+        ${cols.cost ? `<td class="num">${money(p.purchase_price)}</td>` : ''}
+        ${cols.price ? `<td class="num"><strong>${money(p.sale_price)}</strong></td>` : ''}
+        ${cols.stock ? `<td class="num">${esc(fmtQty(qty, p.unit))}</td>` : ''}
+        ${cols.value ? `<td class="num">${money(val)}</td>` : ''}
+      </tr>`;
+    }).join('');
+    sheet.innerHTML = `
+      ${shopHeaderHtml('Product Catalog & Stock List', subtitle)}
+      ${kpiHtml}
+      ${list.length ? `
+        <table class="a4-table">
+          <thead><tr>${ths}</tr></thead>
+          <tbody>${trs}</tbody>
+        </table>` : '<div class="empty-state">No products match the current filter.</div>'}
+      ${docFooterHtml('Product & Price Catalog')}`;
+    $('pStatusMeta').textContent = `Showing ${list.length} of ${allMatched.length} matching products`;
+  } else if (m === 'low-stock') {
+    const list = state.lowStock;
+    const trs = list.map((p, i) => {
+      const qty = Number(p.quantity || 0);
+      const thr = Number(p.low_stock_threshold || 0);
+      const cls = qty <= 0 ? 'badge-out' : 'badge-low';
+      return `<tr>
+        <td class="center tnum">${i + 1}</td>
+        <td class="tnum">${esc(p.sku || '—')}</td>
+        <td><strong>${esc(p.name)}</strong></td>
+        <td class="num"><span class="badge-pill ${cls}">${esc(fmtQty(qty, p.unit))}</span></td>
+        <td class="num">${esc(fmtQty(thr, p.unit))}</td>
+        <td class="num">${esc(fmtQty(Math.max(1, thr * 2 - qty), p.unit))}</td>
+      </tr>`;
+    }).join('');
+    sheet.innerHTML = `
+      ${shopHeaderHtml('Low Stock & Reorder Report', `${list.length} item(s) at or below threshold`)}
+      ${list.length ? `
+        <table class="a4-table">
+          <thead><tr><th class="center">#</th><th>SKU</th><th>Product Name</th><th class="num">Current Stock</th><th class="num">Threshold</th><th class="num">Suggested Order</th></tr></thead>
+          <tbody>${trs}</tbody>
+        </table>` : '<div class="empty-state">All active products are above their low-stock thresholds.</div>'}
+      ${docFooterHtml('Inventory Reorder Checklist')}`;
+    $('pStatusMeta').textContent = `${list.length} low-stock item(s)`;
+  } else if (m === 'movements') {
+    const s = state.stockSummary || { kpis: {}, movements: [] };
+    const k = s.kpis || {};
+    const mvs = s.movements || [];
+    const kpiHtml = `
+      <div class="kpi-strip">
+        <div class="kpi-box"><div class="kpi-lbl">Active SKUs</div><div class="kpi-val tnum">${Number(k.active_skus || 0).toLocaleString('en-IN')}</div></div>
+        <div class="kpi-box"><div class="kpi-lbl">Total Units</div><div class="kpi-val tnum">${Number(k.total_units || 0).toLocaleString('en-IN')}</div></div>
+        <div class="kpi-box"><div class="kpi-lbl">Cost Value</div><div class="kpi-val tnum">${money(k.cost_value)}</div></div>
+        <div class="kpi-box"><div class="kpi-lbl">Retail Value</div><div class="kpi-val tnum">${money(k.retail_value)}</div></div>
+        <div class="kpi-box"><div class="kpi-lbl">Low Stock</div><div class="kpi-val tnum">${Number(k.low_stock_count || 0)}</div></div>
+        <div class="kpi-box"><div class="kpi-lbl">Out of Stock</div><div class="kpi-val tnum">${Number(k.out_of_stock_count || 0)}</div></div>
+      </div>`;
+    const trs = mvs.map((mv, i) => `
+      <tr>
+        <td class="center tnum">${i + 1}</td>
+        <td class="tnum">${esc(String(mv.created_at || '').slice(0, 16))}</td>
+        <td class="tnum">${esc(mv.sku || '—')}</td>
+        <td><strong>${esc(mv.product_name || '—')}</strong></td>
+        <td class="num">${Number(mv.change_qty) >= 0 ? '+' : ''}${esc(fmtQty(mv.change_qty, mv.unit || ''))}</td>
+        <td>${esc(mv.reason || '')}</td>
+        <td class="tnum">${esc(mv.reference_id || '—')}</td>
+      </tr>`).join('');
+    sheet.innerHTML = `
+      ${shopHeaderHtml('Stock Valuation & Movements', 'Current Snapshot + Last 30 Movements')}
+      ${kpiHtml}
+      ${mvs.length ? `
+        <table class="a4-table">
+          <thead><tr><th class="center">#</th><th>Date</th><th>SKU</th><th>Product</th><th class="num">Change</th><th>Reason</th><th>Reference</th></tr></thead>
+          <tbody>${trs}</tbody>
+        </table>` : '<div class="empty-state">No stock movements recorded yet.</div>'}
+      ${docFooterHtml('Stock Audit Summary')}`;
+    $('pStatusMeta').textContent = `${Number(k.active_skus || 0)} active SKUs · ${mvs.length} recent movements`;
+  } else if (m === 'customers') {
+    const f = state.filters;
+    const q = f.custSearch.trim().toLowerCase();
+    const list = state.customers.filter(c => {
+      if (f.custCreditOnly && Number(c.credit_balance || 0) <= 0) return false;
+      if (q) {
+        const hay = [c.name, c.phone, c.address, c.tax_id].join(' ').toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    const totBal = list.reduce((a, c) => a + Number(c.credit_balance || 0), 0);
+    const kpiHtml = showSum ? `
+      <div class="kpi-strip">
+        <div class="kpi-box"><div class="kpi-lbl">Customers</div><div class="kpi-val tnum">${list.length}</div></div>
+        <div class="kpi-box"><div class="kpi-lbl">Total Credit Receivable</div><div class="kpi-val tnum">${money(totBal)}</div></div>
+      </div>` : '';
+    const trs = list.map((c, i) => `
+      <tr>
+        <td class="center tnum">${i + 1}</td>
+        <td><strong>${esc(c.name)}</strong></td>
+        <td class="tnum">${esc(c.phone || '—')}</td>
+        <td>${esc(c.address || '—')}</td>
+        <td class="tnum">${esc(c.tax_id || '—')}</td>
+        <td class="num">${money(c.credit_limit)}</td>
+        <td class="num"><strong>${money(c.credit_balance)}</strong></td>
+      </tr>`).join('');
+    sheet.innerHTML = `
+      ${shopHeaderHtml('Customer & Credit Ledger List', f.custCreditOnly ? 'Outstanding Balances Only' : 'All Active Customers')}
+      ${kpiHtml}
+      ${list.length ? `
+        <table class="a4-table">
+          <thead><tr><th class="center">#</th><th>Customer Name</th><th>Phone</th><th>Address</th><th>GSTIN / Tax ID</th><th class="num">Credit Limit</th><th class="num">Balance Due</th></tr></thead>
+          <tbody>${trs}</tbody>
+          <tfoot><tr><td colspan="6">Total Receivable (${list.length} customers)</td><td class="num">${money(totBal)}</td></tr></tfoot>
+        </table>` : '<div class="empty-state">No customers match the current filter.</div>'}
+      ${docFooterHtml('Customer Credit Statement')}`;
+    $('pStatusMeta').textContent = `${list.length} customers · Total Due ${money(totBal)}`;
+  }
+}
+
+async function loadSalesListForPicker() {
+  const q = encodeURIComponent(state.filters.saleSearch.trim());
+  state.salesList = await api(`/api/sales?limit=100${q ? '&search=' + q : ''}`);
+  if (!state.filters.saleId && state.salesList.length) {
+    state.filters.saleId = String(state.salesList[0].id);
+  }
+  renderFilters();
+  await loadSelectedSale();
+}
+async function loadSelectedSale() {
+  if (!state.filters.saleId) { state.selectedSale = null; renderSheet(); return; }
+  state.selectedSale = await api('/api/sales/' + encodeURIComponent(state.filters.saleId));
+  renderSheet();
+}
+async function loadSalesRegister() {
+  const f = state.filters;
+  const params = new URLSearchParams({ limit: '1000' });
+  if (f.salesFrom) params.set('from', f.salesFrom);
+  if (f.salesTo) params.set('to', f.salesTo);
+  if (f.salesSearch.trim()) params.set('search', f.salesSearch.trim());
+  state.salesList = await api('/api/sales?' + params.toString());
+  renderSheet();
+}
+async function loadPurchasesListForPicker() {
+  const q = encodeURIComponent(state.filters.purchaseSearch.trim());
+  state.purchasesList = await api(`/api/purchases?limit=100${q ? '&search=' + q : ''}`);
+  if (!state.filters.purchaseId && state.purchasesList.length) {
+    state.filters.purchaseId = String(state.purchasesList[0].id);
+  }
+  renderFilters();
+  await loadSelectedPurchase();
+}
+async function loadSelectedPurchase() {
+  if (!state.filters.purchaseId) { state.selectedPurchase = null; renderSheet(); return; }
+  state.selectedPurchase = await api('/api/purchases/' + encodeURIComponent(state.filters.purchaseId));
+  renderSheet();
+}
+async function loadPurchasesRegister() {
+  const f = state.filters;
+  const params = new URLSearchParams({ limit: '1000' });
+  if (f.purchFrom) params.set('from', f.purchFrom);
+  if (f.purchTo) params.set('to', f.purchTo);
+  if (f.purchSearch.trim()) params.set('search', f.purchSearch.trim());
+  state.purchasesList = await api('/api/purchases?' + params.toString());
+  renderSheet();
+}
+async function loadProducts() {
+  const inc = state.filters.prodInactive ? '1' : '0';
+  state.products = await api(`/api/products?include_inactive=${inc}&limit=10000`);
+  renderFilters();
+  renderSheet();
+}
+async function loadLowStock() {
+  state.lowStock = await api('/api/reports/low-stock');
+  renderFilters();
+  renderSheet();
+}
+async function loadMovements() {
+  state.stockSummary = await api('/api/stock/summary');
+  renderFilters();
+  renderSheet();
+}
+async function loadCustomers() {
+  state.customers = await api('/api/customers');
+  renderFilters();
+  renderSheet();
+}
+
+async function switchMode(mode) {
+  state.mode = mode;
+  document.querySelectorAll('#pModeGrid .mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+  renderFilters();
+  $('pStatusMeta').textContent = 'Loading…';
+  try {
+    if (mode === 'sale') await loadSalesListForPicker();
+    else if (mode === 'sales-list') await loadSalesRegister();
+    else if (mode === 'purchase') await loadPurchasesListForPicker();
+    else if (mode === 'purchases-list') await loadPurchasesRegister();
+    else if (mode === 'products') await loadProducts();
+    else if (mode === 'low-stock') await loadLowStock();
+    else if (mode === 'movements') await loadMovements();
+    else if (mode === 'customers') await loadCustomers();
+  } catch (e) {
+    $('pSheet').innerHTML = `<div class="empty-state">Error: ${esc(e.message)}</div>`;
+    $('pStatusMeta').textContent = 'Error loading data';
+  }
+}
+
+function exportCurrentCsv() {
+  const m = state.mode;
+  let rows = [];
+  let filename = `fastbill-${m}-${todayIso()}.csv`;
+  const csvEsc = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  if (m === 'products') {
+    const list = getFilteredProducts();
+    rows.push(['SKU','Barcode','Name','Category','Unit','HSN','Bin','Purchase Price','Sale Price','Stock']);
+    list.forEach(p => rows.push([p.sku||'', p.barcode||'', p.name, p.category||'', p.unit||'', p.hsn_code||'', p.bin_location||'', p.purchase_price, p.sale_price, p.quantity]));
+  } else if (m === 'sales-list') {
+    rows.push(['Invoice No','Date','Customer','Payment','Subtotal','Tax','Discount','Total']);
+    state.salesList.forEach(s => rows.push([s.invoice_no, s.created_at, s.customer_name||'Walk-in', s.payment_type, s.subtotal, s.tax_amount, s.discount_amount, s.total]));
+  } else if (m === 'purchases-list') {
+    rows.push(['Purchase No','Date','Supplier','Supplier Bill','Notes','Total Cost']);
+    state.purchasesList.forEach(p => rows.push([p.purchase_no, p.created_at, p.supplier_name||'', p.supplier_invoice_no||'', p.notes||'', p.total_cost]));
+  } else if (m === 'low-stock') {
+    rows.push(['SKU','Barcode','Name','Unit','Current Stock','Threshold']);
+    state.lowStock.forEach(p => rows.push([p.sku||'', p.barcode||'', p.name, p.unit, p.quantity, p.low_stock_threshold]));
+  } else if (m === 'customers') {
+    rows.push(['Name','Phone','Address','Tax ID','Credit Limit','Credit Balance']);
+    state.customers.forEach(c => rows.push([c.name, c.phone||'', c.address||'', c.tax_id||'', c.credit_limit, c.credit_balance]));
+  }
+  if (!rows.length) return;
+  const csv = rows.map(r => r.map(csvEsc).join(',')).join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+}
+
+async function init() {
+  state.filters.salesFrom = daysAgoIso(30);
+  state.filters.salesTo = todayIso();
+  state.filters.purchFrom = daysAgoIso(30);
+  state.filters.purchTo = todayIso();
+
+  const [me, shop] = await Promise.all([api('/api/auth/me'), api('/api/shop')]);
+  state.me = me;
+  state.shop = shop || {};
+  applyRoleUi(me);
+
+  document.querySelectorAll('#pModeGrid .mode-btn').forEach(btn => {
+    btn.onclick = () => switchMode(btn.dataset.mode);
+  });
+  $('pOrient').onchange = renderSheet;
+  $('pFontSize').onchange = renderSheet;
+  $('pShowHeader').onchange = renderSheet;
+  $('pShowSummary').onchange = renderSheet;
+  $('pShowSig').onchange = renderSheet;
+  $('pPrintBtn').onclick = () => window.print();
+  $('pPrintBtn2').onclick = () => window.print();
+  $('pExportCsvBtn').onclick = exportCurrentCsv;
+  $('pRefreshBtn').onclick = () => switchMode(state.mode);
+  $('pLogoutBtn').onclick = async () => {
+    await api('/api/auth/logout', { method: 'POST' });
+    window.location.href = '/login';
+  };
+
+  // Pick initial mode from ?type=...&id=... or first role-allowed mode
+  const params = new URLSearchParams(window.location.search);
+  const reqType = params.get('type') || '';
+  const reqId = params.get('id') || '';
+  if (reqType === 'sale' && reqId) state.filters.saleId = reqId;
+  if (reqType === 'purchase' && reqId) state.filters.purchaseId = reqId;
+
+  const allowedBtns = [...document.querySelectorAll('#pModeGrid .mode-btn')].filter(b => b.style.display !== 'none');
+  const requestedBtn = allowedBtns.find(b => b.dataset.mode === reqType);
+  const startMode = requestedBtn ? requestedBtn.dataset.mode : (allowedBtns[0] ? allowedBtns[0].dataset.mode : 'products');
+  await switchMode(startMode);
+}
+
+init().catch(e => {
+  $('pSheet').innerHTML = `<div class="empty-state">Failed to initialize: ${esc(e.message)}</div>`;
+});
+</script>
+</body></html>

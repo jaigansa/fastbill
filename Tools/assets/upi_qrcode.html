@@ -1,115 +1,322 @@
-<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"><title>FastBill POS</title><style>
-:root {
-  --color-primary: #334155;
-  --color-primary-dark: #1E293B;
-  --color-on-primary: #FFFFFF;
-  --color-secondary: #475569;
-  --color-accent: #059669;
-  --color-accent-hover: #047857;
-  --color-accent-soft: #ECFDF5;
-  --color-accent-border: #A7F3D0;
-  --color-bg: #F8FAFC;
-  --color-fg: #0F172A;
-  --color-card: #FFFFFF;
-  --color-muted: #F1F5F9;
-  --color-muted-fg: #475569;
-  --color-border: #E2E8F0;
-  --color-destructive: #DC2626;
-  --color-destructive-bg: #FEE2E2;
-  --color-warning: #D97706;
-  --color-warning-bg: #FEF3C7;
-  --color-warning-fg: #92400E;
-  --color-success-fg: #065F46;
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 20px;
-  --space-6: 24px;
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="theme-color" content="#1E293B"><link rel="icon" href="data:,"><title>FastBill — Customer Display</title><style>
+:root{
+  --bg:#F1F5F9; --card:#FFFFFF; --ink:#0F172A; --muted:#475569; --border:#E2E8F0;
+  --nav1:#1E293B; --nav2:#334155; --accent:#059669; --accent-soft:#ECFDF5;
+  --warn:#B45309; --warn-soft:#FEF3C7; --danger:#DC2626; --blue:#0284C7; --purple:#7C3AED;
 }
-*, *::before, *::after { box-sizing: border-box; }
-html { overflow-x: hidden; scroll-padding-top: 72px; }
-body {
-  font-family: 'Rubik', 'Nunito Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  margin: 0;
-  padding: 0;
-  background: var(--color-bg);
-  color: var(--color-fg);
-  overflow-x: hidden;
-  max-width: 100vw;
-  line-height: 1.45;
-  -webkit-font-smoothing: antialiased;
+*,*::before,*::after{box-sizing:border-box}
+html{height:100%}
+body{
+  margin:0; min-height:100dvh; background:var(--bg); color:var(--ink);
+  font-family:'Rubik','Nunito Sans',system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
+  -webkit-font-smoothing:antialiased; overflow-y:auto;
+  user-select:none; -webkit-user-select:none;
 }
-#app { max-width: none; width: 100%; margin: 0; padding: 0; }
-.tnum { font-variant-numeric: tabular-nums; }
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+.wrap{max-width:1400px;margin:0 auto;padding:14px;display:flex;flex-direction:column;gap:14px;min-height:100dvh}
+
+/* Top bar */
+.top{
+  display:flex; align-items:center; justify-content:space-between; gap:14px;
+  background:linear-gradient(180deg,var(--nav1) 0%,var(--nav2) 100%);
+  color:#fff; border-radius:18px; padding:16px 20px;
+  box-shadow:0 10px 28px rgba(15,23,42,.18); flex-shrink:0;
+}
+.brand{min-width:0}
+.brand h1{margin:0;font-size:1.45rem;font-weight:800;letter-spacing:-0.02em;line-height:1.1}
+.brand p{margin:5px 0 0;font-size:.88rem;color:#CBD5E1}
+.top-right{display:flex;align-items:center;gap:12px;flex-shrink:0}
+.conn{font-size:.72rem;font-weight:700;color:#94A3B8;display:flex;align-items:center;gap:6px;white-space:nowrap}
+.conn-dot{width:8px;height:8px;border-radius:50%;background:#22C55E;box-shadow:0 0 0 3px rgba(34,197,94,.18)}
+.conn.offline .conn-dot{background:#F59E0B;box-shadow:0 0 0 3px rgba(245,158,11,.18)}
+.conn.offline{color:#FDE68A}
+.status-chip{
+  font-size:.84rem;font-weight:800;text-transform:uppercase;letter-spacing:.06em;
+  padding:10px 16px;border-radius:999px;border:1px solid rgba(255,255,255,.2);
+  background:rgba(255,255,255,.12);white-space:nowrap;
+}
+.status-chip.billing{background:var(--blue);border-color:var(--blue)}
+.status-chip.paying{background:var(--accent);border-color:var(--accent)}
+.status-chip.paid,.status-chip.thankyou{background:#16A34A;border-color:#16A34A}
+.status-chip.receipt{background:var(--purple);border-color:var(--purple)}
+
+/* Layout */
+.grid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:14px;align-items:stretch;flex:1}
+
+/* Cards */
+.card{background:var(--card);border:1px solid var(--border);border-radius:18px;overflow:hidden;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+.card-head{padding:14px 18px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:10px}
+.card-head h2{margin:0;font-size:1rem;font-weight:800;color:var(--ink)}
+.card-head .meta{font-size:.82rem;color:var(--muted);font-weight:700;white-space:nowrap}
+
+/* Hero / status panel */
+.hero{display:flex;flex-direction:column;min-height:420px}
+.hero-body{
+  flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  padding:28px 24px;text-align:center;gap:14px;
+}
+.hero-kicker{font-size:.9rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.hero-amount{font-size:clamp(2.6rem,7vw,4.2rem);font-weight:900;line-height:1;color:var(--ink);font-variant-numeric:tabular-nums}
+.hero-msg{font-size:1.1rem;font-weight:700;color:var(--muted);line-height:1.4;max-width:28ch}
+.hero-msg.good{color:#065F46}
+.hero-msg.warn{color:var(--warn);background:var(--warn-soft);border:1px solid #FDE68A;padding:12px 16px;border-radius:10px;max-width:none}
+.hero-sub{font-size:.88rem;color:var(--muted);line-height:1.4}
+.qr-wrap{background:#fff;border:2px solid var(--border);border-radius:16px;padding:14px;display:inline-flex;max-width:100%}
+.qr-wrap svg{display:block;max-width:min(280px,70vw);height:auto}
+.upi-id{font-size:.86rem;color:var(--muted);word-break:break-all}
+.upi-id strong{color:var(--ink)}
+.welcome-big{font-size:clamp(1.8rem,5vw,2.8rem);font-weight:900;color:var(--nav1);line-height:1.15}
+.welcome-sub{font-size:1.05rem;color:var(--muted);font-weight:500}
+
+/* Receipt view */
+.receipt-wrap{width:100%;max-width:100%;min-width:0;text-align:left;align-self:stretch}
+.receipt-title{font-size:1rem;font-weight:800;color:var(--ink);margin:0 0 10px}
+.receipt-box{
+  display:block;width:100%;max-width:100%;min-width:0;box-sizing:border-box;
+  max-height:52vh;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;
+  padding:16px 18px;background:#FCFDFE;border:1px solid var(--border);border-radius:12px;
+  white-space:pre-wrap;overflow-wrap:break-word;word-break:break-word;tab-size:2;
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:clamp(.68rem,1.8vw,.82rem);line-height:1.55;color:var(--ink);
+}
+
+/* Bill panel */
+.bill{display:flex;flex-direction:column;min-height:420px}
+.items-wrap{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;min-height:180px}
+.items{list-style:none;margin:0;padding:0}
+.item{
+  display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px 14px;
+  align-items:center;padding:14px 18px;border-bottom:1px solid #EEF2F7;
+}
+.item:last-child{border-bottom:none}
+.item-name{font-weight:800;font-size:1.02rem;line-height:1.25;color:var(--ink)}
+.item-sub{font-size:.8rem;color:var(--muted);margin-top:3px}
+.item-qty{font-size:.92rem;font-weight:700;color:var(--nav2);white-space:nowrap;text-align:right}
+.item-price{font-size:1.05rem;font-weight:900;color:var(--ink);white-space:nowrap;text-align:right;min-width:84px;font-variant-numeric:tabular-nums}
+.empty{padding:34px 20px;text-align:center;color:var(--muted)}
+.empty .big{font-size:1.35rem;font-weight:800;color:var(--nav1);margin-bottom:8px}
+.empty p{margin:0;font-size:.95rem}
+
+/* Totals */
+.totals{padding:14px 18px;border-top:1px solid var(--border);background:#FCFDFE;display:flex;flex-direction:column;gap:8px;flex-shrink:0}
+.tot-row{display:flex;justify-content:space-between;gap:12px;font-size:.98rem;color:var(--muted)}
+.tot-row span:last-child{font-variant-numeric:tabular-nums;font-weight:700;color:var(--ink)}
+.tot-row.grand{margin-top:6px;padding-top:12px;border-top:2px solid var(--border);font-size:1.15rem;font-weight:800;color:var(--ink)}
+.tot-row.grand span:last-child{font-size:2rem;font-weight:900}
+
+/* Responsive */
+@media (max-width: 980px){
+  .grid{grid-template-columns:1fr}
+  .hero,.bill{min-height:auto}
+  .hero-body{min-height:280px;padding:24px 18px}
+  .items-wrap{max-height:42vh}
+}
+@media (max-width: 560px){
+  .wrap{padding:10px;gap:10px}
+  .top{padding:14px 14px;border-radius:14px;flex-wrap:wrap}
+  .brand h1{font-size:1.2rem}
+  .top-right{width:100%;justify-content:space-between}
+  .status-chip{padding:8px 12px;font-size:.76rem}
+  .card-head,.item,.totals{padding-left:14px;padding-right:14px}
+  .item{grid-template-columns:minmax(0,1fr) auto;gap:4px 10px}
+  .item-qty{grid-column:1;grid-row:2;text-align:left;font-size:.8rem}
+  .item-price{grid-column:2;grid-row:1 / span 2;align-self:center}
+  .tot-row.grand span:last-child{font-size:1.7rem}
+  .qr-wrap svg{max-width:min(240px,72vw)}
+}
+</style></head><body>
+<div class="wrap">
+  <header class="top">
+    <div class="brand">
+      <h1 id="shopName">FastBill</h1>
+      <p id="shopSub">Customer Display</p>
+    </div>
+    <div class="top-right">
+      <div class="conn" id="connStatus"><span class="conn-dot"></span><span id="connText">Live</span></div>
+      <div class="status-chip" id="statusBadge">Welcome</div>
+    </div>
+  </header>
+
+  <main class="grid">
+    <section class="card hero">
+      <div class="card-head">
+        <h2 id="heroTitle">Welcome</h2>
+        <div class="meta" id="heroMeta">Ready</div>
+      </div>
+      <div class="hero-body" id="heroBody">
+        <div class="welcome-big">Welcome! 👋</div>
+        <div class="welcome-sub">Your bill will appear here.</div>
+      </div>
+    </section>
+
+    <section class="card bill">
+      <div class="card-head">
+        <h2>Current Bill</h2>
+        <div class="meta" id="itemCount">0 items</div>
+      </div>
+      <div class="items-wrap" id="itemsWrap">
+        <ul class="items" id="itemsList">
+          <li class="empty"><div class="big">Welcome! 👋</div><p>Your items will appear here.</p></li>
+        </ul>
+      </div>
+      <div class="totals">
+        <div class="tot-row"><span>Subtotal</span><span id="subtotal">₹0.00</span></div>
+        <div class="tot-row" id="discountRow" style="display:none"><span>Discount</span><span id="discount">-₹0.00</span></div>
+        <div class="tot-row" id="taxRow" style="display:none"><span>Tax</span><span id="tax">₹0.00</span></div>
+        <div class="tot-row grand"><span>Total</span><span id="total">₹0.00</span></div>
+      </div>
+    </section>
+  </main>
+</div>
+<script>
+const esc = (s) => String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+let lastSig = '';
+let failCount = 0;
+let lastItemCount = -1;
+
+function money(v){ return '₹' + Number(v || 0).toFixed(2); }
+function qtyText(q){ const n = Number(q || 0); return Number.isInteger(n) ? String(n) : n.toFixed(3).replace(/\.?0+$/,''); }
+
+function setConn(ok){
+  const el = document.getElementById('connStatus');
+  const txt = document.getElementById('connText');
+  if (!el || !txt) return;
+  el.className = ok ? 'conn' : 'conn offline';
+  txt.textContent = ok ? 'Live' : 'Reconnecting…';
+}
+
+function render(d){
+  const status = d.status || 'idle';
+  const shop = d.shop_name || 'FastBill';
+  document.getElementById('shopName').textContent = shop;
+
+  const badge = document.getElementById('statusBadge');
+  const labels = { idle:'Welcome', billing:'Billing', paying:'Scan to Pay', paid:'Payment Received', thankyou:'Thank You', receipt:'Receipt' };
+  badge.className = 'status-chip ' + (status || 'idle');
+  badge.textContent = labels[status] || 'Welcome';
+
+  const heroTitle = document.getElementById('heroTitle');
+  const heroMeta = document.getElementById('heroMeta');
+  const heroBody = document.getElementById('heroBody');
+
+  const items = Array.isArray(d.items) ? d.items : [];
+  const count = items.reduce((s,it)=>s + (Number(it.quantity) || 0), 0);
+  const countLabel = (Number.isInteger(count) ? count : Number(count.toFixed(2))) + (count === 1 ? ' item' : ' items');
+  document.getElementById('itemCount').textContent = countLabel;
+
+  const subtotal = Number(d.subtotal || 0);
+  const tax = Number(d.tax_amount || 0);
+  const discount = Number(d.discount_amount || 0);
+  const total = Number(d.total || d.amount || 0);
+
+  document.getElementById('subtotal').textContent = money(subtotal);
+  const discRow = document.getElementById('discountRow');
+  discRow.style.display = discount > 0 ? 'flex' : 'none';
+  document.getElementById('discount').textContent = '- ' + money(discount);
+  const taxRow = document.getElementById('taxRow');
+  taxRow.style.display = tax > 0 ? 'flex' : 'none';
+  document.getElementById('tax').textContent = money(tax);
+  document.getElementById('total').textContent = money(total);
+
+  // Items list
+  const itemsList = document.getElementById('itemsList');
+  if (!items.length) {
+    const emptyMsg = status === 'thankyou' ? 'Thank you for visiting again!' : 'Your items will appear here.';
+    itemsList.innerHTML = '<li class="empty"><div class="big">Welcome! 👋</div><p>' + esc(emptyMsg) + '</p></li>';
+  } else {
+    itemsList.innerHTML = items.map(it => {
+      const name = esc(it.name || 'Item');
+      const unit = esc(it.unit || '');
+      const qty = qtyText(it.quantity);
+      const price = money(it.unit_price);
+      const line = money(it.line_total);
+      return '<li class="item">' +
+        '<div class="item-main"><div class="item-name">' + name + '</div><div class="item-sub">' + qty + ' ' + unit + ' × ' + price + '</div></div>' +
+        '<div class="item-qty">' + qty + ' ' + unit + '</div>' +
+        '<div class="item-price">' + line + '</div>' +
+      '</li>';
+    }).join('');
+  }
+
+  // Auto-scroll items to bottom when new items are added
+  const wrap = document.getElementById('itemsWrap');
+  if (wrap && items.length > lastItemCount && lastItemCount >= 0) {
+    wrap.scrollTop = wrap.scrollHeight;
+  }
+  lastItemCount = items.length;
+
+  // Hero panel by state
+  if (status === 'paying') {
+    heroTitle.textContent = 'Scan & Pay';
+    heroMeta.textContent = 'UPI Payment';
+    heroBody.innerHTML =
+      '<div class="hero-kicker">Amount to pay</div>' +
+      '<div class="hero-amount">' + money(total) + '</div>' +
+      (d.qr_svg ? '<div class="qr-wrap">' + d.qr_svg + '</div>' : '<div class="hero-msg warn">UPI QR is not configured. Please pay at the counter.</div>') +
+      (d.upi_id ? '<div class="upi-id">UPI ID: <strong>' + esc(d.upi_id) + '</strong></div>' : '') +
+      '<div class="hero-msg">Scan the QR code to complete payment.</div>';
+  } else if (status === 'paid') {
+    heroTitle.textContent = 'Payment Received';
+    heroMeta.textContent = 'Thank you';
+    heroBody.innerHTML =
+      '<div class="hero-kicker">Amount paid</div>' +
+      '<div class="hero-amount">' + money(total) + '</div>' +
+      '<div class="hero-msg good">Payment received successfully.</div>' +
+      (d.qr_svg ? '<div class="qr-wrap">' + d.qr_svg + '</div><div class="hero-sub">Scan for review / details</div>' : '<div class="hero-sub">Thank you for shopping with us.</div>');
+  } else if (status === 'thankyou') {
+    heroTitle.textContent = 'Visit Again';
+    heroMeta.textContent = 'Completed';
+    heroBody.innerHTML =
+      '<div class="welcome-big">Thank you for visiting! 🙏</div>' +
+      '<div class="welcome-sub">Please visit again.</div>' +
+      '<div class="hero-sub">We appreciate your business.</div>';
+  } else if (status === 'receipt') {
+    heroTitle.textContent = 'Past Bill';
+    heroMeta.textContent = esc(d.receipt_title || 'Receipt');
+    heroBody.innerHTML =
+      '<div class="receipt-wrap">' +
+        '<div class="receipt-title">' + esc(d.receipt_title || 'Receipt') + '</div>' +
+        '<div class="receipt-box">' + esc(d.receipt_text || 'No receipt details available.') + '</div>' +
+      '</div>';
+  } else if (status === 'billing' && items.length) {
+    heroTitle.textContent = 'Your Bill';
+    heroMeta.textContent = 'Please verify';
+    heroBody.innerHTML =
+      '<div class="hero-kicker">Current total</div>' +
+      '<div class="hero-amount">' + money(total) + '</div>' +
+      '<div class="hero-msg">Please check your items and total.</div>' +
+      '<div class="hero-sub">' + esc(countLabel) + ' in this bill</div>';
+  } else {
+    heroTitle.textContent = 'Welcome';
+    heroMeta.textContent = 'Ready';
+    heroBody.innerHTML =
+      '<div class="welcome-big">Welcome! 👋</div>' +
+      '<div class="welcome-sub">Ready for your checkout.</div>';
   }
 }
-</style></head><body><div id="app">
-<main class="cd-wrap">
-  <div class="cd-card">
-    <div class="cd-header">
-      <h1 id="cd-shop">FastBill</h1>
-      <span class="cd-badge" id="cd-badge">Ready</span>
-    </div>
-    <div class="cd-body" id="cd-body">
-      <div class="cd-idle">Welcome! Ready for checkout.</div>
-    </div>
-  </div>
-</main>
-<style>
-.cd-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: var(--space-5); background: var(--color-bg); }
-.cd-card { width: 100%; max-width: 440px; background: var(--color-card); border: 1px solid var(--color-border); border-radius: var(--radius-md); overflow: hidden; text-align: center; }
-.cd-header { display: flex; justify-content: space-between; align-items: center; padding: var(--space-4) var(--space-5); background: var(--color-primary); color: #fff; }
-.cd-header h1 { margin: 0; font-size: 1.25rem; font-weight: 700; }
-.cd-badge { font-size: 0.75rem; font-weight: 700; padding: 4px 10px; border-radius: var(--radius-sm); background: rgba(255,255,255,0.16); color: #fff; text-transform: uppercase; letter-spacing: 0.04em; }
-.cd-badge.paying { background: var(--color-accent); }
-.cd-badge.paid { background: #16A34A; }
-.cd-body { padding: var(--space-6) var(--space-5); display: flex; flex-direction: column; align-items: center; gap: var(--space-4); }
-.cd-amount { font-size: 2.5rem; font-weight: 800; color: var(--color-fg); line-height: 1.1; }
-.cd-qr { padding: var(--space-3); background: #fff; border: 1px solid var(--color-border); border-radius: var(--radius-md); display: inline-flex; }
-.cd-upi { font-size: 0.9rem; color: var(--color-muted-fg); word-break: break-all; }
-.cd-idle { padding: var(--space-6) var(--space-3); font-size: 1.1rem; font-weight: 600; color: var(--color-muted-fg); }
-.cd-paid { padding: var(--space-5) var(--space-3); font-size: 1.25rem; font-weight: 700; color: var(--color-accent); }
-</style>
-<script>
-const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-let lastUpdated = 0;
-async function pollDisplay() {
+
+async function poll(){
   try {
-    const r = await fetch('/api/upi-display');
-    if (!r.ok) return;
+    const r = await fetch('/api/upi-display', { cache: 'no-store' });
+    if (!r.ok) throw new Error('http ' + r.status);
     const d = await r.json();
-    if (d.updated_at === lastUpdated) return;
-    lastUpdated = d.updated_at;
-    document.getElementById('cd-shop').textContent = d.shop_name || 'FastBill';
-    const badge = document.getElementById('cd-badge');
-    const body = document.getElementById('cd-body');
-    badge.className = 'cd-badge ' + (d.status || 'idle');
-    if (d.status === 'paying') {
-      badge.textContent = 'Scan to Pay';
-      body.innerHTML =
-        '<div class="cd-amount tnum">₹' + Number(d.amount || 0).toFixed(2) + '</div>' +
-        (d.qr_svg ? '<div class="cd-qr">' + d.qr_svg + '</div>' : '<div class="cd-idle">Pay via UPI</div>') +
-        (d.upi_id ? '<div class="cd-upi">UPI ID: <strong>' + esc(d.upi_id) + '</strong></div>' : '');
-    } else if (d.status === 'paid') {
-      badge.textContent = 'Paid';
-      body.innerHTML =
-        '<div class="cd-amount tnum">₹' + Number(d.amount || 0).toFixed(2) + '</div>' +
-        '<div class="cd-paid">Payment Received! Thank you!</div>';
-    } else {
-      badge.textContent = 'Ready';
-      body.innerHTML = '<div class="cd-idle">Welcome! Ready for checkout.</div>';
+    const sig = JSON.stringify(d);
+    if (sig !== lastSig) {
+      lastSig = sig;
+      render(d);
     }
-  } catch (e) {}
+    failCount = 0;
+    setConn(true);
+  } catch (e) {
+    failCount += 1;
+    if (failCount >= 2) setConn(false);
+  }
 }
-pollDisplay();
-setInterval(pollDisplay, 800);
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) poll();
+});
+
+poll();
+setInterval(poll, 1000);
 </script>
-</div></body></html>
+</body></html>

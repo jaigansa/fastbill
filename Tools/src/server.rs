@@ -29,8 +29,9 @@ use std::sync::{Arc, Mutex, RwLock};
 const POS_HTML: &str = include_str!("../assets/pos.html");
 const DASHBOARD_HTML: &str = include_str!("../assets/dashboard.html");
 const STOCK_HTML: &str = include_str!("../assets/stock.html");
-const UPI_QRCODE_HTML: &str = include_str!("../assets/upi_qrcode.html");
+const CUSTOMER_SCREEN_HTML: &str = include_str!("../assets/upi_qrcode.html");
 const LABELS_HTML: &str = include_str!("../assets/labels.html");
+const PRINT_HTML: &str = include_str!("../assets/print.html");
 const LOGIN_HTML: &str = include_str!("../assets/login.html");
 const USERS_HTML: &str = include_str!("../assets/users.html");
 const APP_JS: &str = include_str!("../assets/app.js");
@@ -57,7 +58,16 @@ struct UpiDisplayState {
     shop_name: String,
     upi_id: String,
     amount: f64,
+    subtotal: f64,
+    tax_amount: f64,
+    discount_amount: f64,
+    total: f64,
+    payment_type: String,
     qr_svg: String,
+    items: Vec<Value>,
+    customer_name: String,
+    receipt_title: String,
+    receipt_text: String,
     updated_at: i64,
 }
 
@@ -179,15 +189,10 @@ async fn serve_stock(State(state): State<Arc<AppState>>, headers: HeaderMap) -> 
     Html(STOCK_HTML).into_response()
 }
 
-async fn serve_upi_qrcode(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    let db = match state.db.lock() {
-        Ok(d) => d,
-        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    };
-    if let Err(resp) = require_page_role(&db, &headers, POS_PAGE_ROLES, "UPI QR Display") {
-        return resp;
-    }
-    Html(UPI_QRCODE_HTML).into_response()
+async fn serve_customer_screen() -> Response {
+    // No staff session required: this page is a passive customer-facing display.
+    // It only reads /api/upi-display and has no action controls.
+    Html(CUSTOMER_SCREEN_HTML).into_response()
 }
 
 async fn serve_labels(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
@@ -199,6 +204,17 @@ async fn serve_labels(State(state): State<Arc<AppState>>, headers: HeaderMap) ->
         return resp;
     }
     Html(LABELS_HTML).into_response()
+}
+
+async fn serve_print(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    let db = match state.db.lock() {
+        Ok(d) => d,
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
+    if let Err(resp) = require_page_role(&db, &headers, ALL_ROLES, "A4 Print Center") {
+        return resp;
+    }
+    Html(PRINT_HTML).into_response()
 }
 
 async fn serve_users(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
@@ -572,26 +588,38 @@ async fn api_barcodes_svg(
     ok_json(json!({ "svgs": svgs }))
 }
 
-async fn api_upi_display_get(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> ApiResult {
-    let db = state.db.lock().map_err(|_| err_resp(StatusCode::INTERNAL_SERVER_ERROR, "db lock"))?;
-    require_api_role(&db, &headers, POS_PAGE_ROLES)?;
+async fn api_upi_display_get(State(state): State<Arc<AppState>>) -> ApiResult {
+    // Public read-only endpoint for the passive customer display screen.
+    // No session/role required; it exposes only current bill/QR display state.
     let cfg = state.cfg.read().map_err(|_| err_resp(StatusCode::INTERNAL_SERVER_ERROR, "cfg lock"))?;
-    let mut upi = state.upi.lock().map_err(|_| err_resp(StatusCode::INTERNAL_SERVER_ERROR, "upi lock"))?;
-    let db_upi = get_setting(&db, "upi_id").unwrap_or_default();
-    upi.shop_name = cfg.shop_name.clone();
-    if !db_upi.is_empty() {
-        upi.upi_id = db_upi;
+    let upi = state.upi.lock().map_err(|_| err_resp(StatusCode::INTERNAL_SERVER_ERROR, "upi lock"))?;
+    let mut out = serde_json::to_value(&*upi).unwrap_or(Value::Null);
+    if let Some(obj) = out.as_object_mut() {
+        // Keep shop name fresh even if config changed after startup.
+        obj.insert("shop_name".into(), json!(cfg.shop_name.clone()));
+        // Never expose personal details on customer screen.
+        obj.insert("customer_name".into(), json!(""));
     }
-    ok_json(serde_json::to_value(&*upi).unwrap_or(Value::Null))
+    ok_json(out)
 }
 
 #[derive(Deserialize)]
 struct UpiDisplayReq {
     status: Option<String>,
     amount: Option<Value>,
+    subtotal: Option<Value>,
+    tax_amount: Option<Value>,
+    discount_amount: Option<Value>,
+    total: Option<Value>,
+    payment_type: Option<String>,
+    items: Option<Vec<Value>>,
+    receipt_title: Option<String>,
+    receipt_text: Option<String>,
+}
+
+fn json_num(v: Option<&Value>) -> f64 {
+    v.and_then(|x| x.as_f64().or_else(|| x.as_str().and_then(|s| s.parse().ok())))
+        .unwrap_or(0.0)
 }
 
 async fn api_upi_display_post(
@@ -607,21 +635,43 @@ async fn api_upi_display_post(
     let st = match body.status.as_deref() {
         Some("paying") => "paying".to_string(),
         Some("paid") => "paid".to_string(),
+        Some("billing") => "billing".to_string(),
+        Some("thankyou") => "thankyou".to_string(),
+        Some("receipt") => "receipt".to_string(),
         _ => "idle".to_string(),
     };
-    let amt = body
-        .amount
-        .as_ref()
-        .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
-        .unwrap_or(0.0);
+    let amt = json_num(body.amount.as_ref());
+    let total = {
+        let t = json_num(body.total.as_ref());
+        if t > 0.0 { t } else { amt }
+    };
+    let subtotal = json_num(body.subtotal.as_ref());
+    let tax_amount = json_num(body.tax_amount.as_ref());
+    let discount_amount = json_num(body.discount_amount.as_ref());
+    let payment_type = body.payment_type.unwrap_or_default();
+    let items = body.items.unwrap_or_default();
+    // Customer screen must not expose personal details.
+    let customer_name = String::new();
+    let receipt_title = body.receipt_title.unwrap_or_default().trim().to_string();
+    let receipt_text = body
+        .receipt_text
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| {
+            let t = line.trim_start().to_lowercase();
+            !(t.starts_with("customer:") || t.starts_with("phone:"))
+        })
+        .collect::<Vec<_>>()
+        .join("
+");
     let upi_id = get_setting(&db, "upi_id").unwrap_or_default().trim().to_string();
     let mut qr_svg = String::new();
-    if st == "paying" && amt > 0.0 && !upi_id.is_empty() {
+    if st == "paying" && total > 0.0 && !upi_id.is_empty() {
         let uri = format!(
             "upi://pay?pa={}&pn={}&am={:.2}&cu=INR",
             urlencoding::encode(&upi_id),
             urlencoding::encode(&cfg.shop_name),
-            amt
+            total
         );
         qr_svg = generate_qr_svg(&uri, 280).map_err(|e| err_resp(StatusCode::BAD_REQUEST, e))?;
     }
@@ -630,8 +680,17 @@ async fn api_upi_display_post(
         status: st,
         shop_name: cfg.shop_name.clone(),
         upi_id,
-        amount: amt,
+        amount: if amt > 0.0 { amt } else { total },
+        subtotal,
+        tax_amount,
+        discount_amount,
+        total,
+        payment_type,
         qr_svg,
+        items,
+        customer_name,
+        receipt_title,
+        receipt_text,
         updated_at: Utc::now().timestamp_millis(),
     };
     ok_json(serde_json::to_value(&*upi).unwrap_or(Value::Null))
@@ -991,7 +1050,7 @@ async fn api_products_list(
     let search = q.search.unwrap_or_default().trim().to_string();
     let include_inactive = q.include_inactive.as_deref() == Some("1");
     let active_where = if include_inactive { "1 = 1" } else { "p.active = 1" };
-    let limit = q.limit.unwrap_or(200).clamp(1, 2000);
+    let limit = q.limit.unwrap_or(200).clamp(1, 10000);
 
     let rows: Vec<Value> = if !search.is_empty() {
         let like = format!("%{search}%");
@@ -1308,6 +1367,9 @@ async fn api_scale_weigh(State(state): State<Arc<AppState>>, headers: HeaderMap)
 struct SalesQuery {
     search: Option<String>,
     date: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+    limit: Option<usize>,
 }
 
 async fn api_sales_list(
@@ -1319,12 +1381,23 @@ async fn api_sales_list(
     require_api_role(&db, &headers, POS_PAGE_ROLES)?;
     let search = q.search.unwrap_or_default().trim().to_string();
     let date = q.date.unwrap_or_default().trim().to_string();
+    let from = q.from.unwrap_or_default().trim().to_string();
+    let to = q.to.unwrap_or_default().trim().to_string();
+    let limit = q.limit.unwrap_or(100).clamp(1, 2000);
 
     let mut wheres = Vec::new();
     let mut vals: Vec<rusqlite::types::Value> = Vec::new();
     if !date.is_empty() {
         wheres.push("date(s.created_at) = ?".to_string());
         vals.push(rusqlite::types::Value::Text(date));
+    }
+    if !from.is_empty() {
+        wheres.push("date(s.created_at) >= ?".to_string());
+        vals.push(rusqlite::types::Value::Text(from));
+    }
+    if !to.is_empty() {
+        wheres.push("date(s.created_at) <= ?".to_string());
+        vals.push(rusqlite::types::Value::Text(to));
     }
     if !search.is_empty() {
         wheres.push("(s.invoice_no LIKE ? OR COALESCE(c.name, '') LIKE ? OR COALESCE(c.phone, '') LIKE ?)".to_string());
@@ -1339,7 +1412,7 @@ async fn api_sales_list(
         format!("WHERE {}", wheres.join(" AND "))
     };
     let sql = format!(
-        "SELECT s.id, s.invoice_no, s.customer_id, c.name AS customer_name, s.subtotal, s.tax_amount, s.discount_amount, s.total, s.payment_type, s.created_at FROM sales s LEFT JOIN customers c ON c.id = s.customer_id {where_clause} ORDER BY s.id DESC LIMIT 100"
+        "SELECT s.id, s.invoice_no, s.customer_id, c.name AS customer_name, s.subtotal, s.tax_amount, s.discount_amount, s.total, s.payment_type, s.created_at FROM sales s LEFT JOIN customers c ON c.id = s.customer_id {where_clause} ORDER BY s.id DESC LIMIT {limit}"
     );
     let mut stmt = db.prepare(&sql).map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let rows: Vec<Value> = stmt
@@ -1407,7 +1480,7 @@ async fn api_sales_get(
     let sale_id = sale["id"].as_i64().unwrap_or(0);
 
     let mut item_stmt = db
-        .prepare("SELECT id, product_id, sku, name, unit, quantity, weight, unit_price, line_total, tax_amount FROM sale_items WHERE sale_id = ?1 ORDER BY id")
+        .prepare("SELECT si.id, si.product_id, si.sku, si.name, si.unit, si.quantity, si.weight, si.unit_price, si.line_total, si.tax_amount, p.hsn_code FROM sale_items si LEFT JOIN products p ON p.id = si.product_id WHERE si.sale_id = ?1 ORDER BY si.id")
         .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let mut receipt_items = Vec::new();
     let items: Vec<Value> = item_stmt
@@ -1435,6 +1508,7 @@ async fn api_sales_get(
                 "unit_price": r.get::<_, f64>(7)?,
                 "line_total": line_total,
                 "tax_amount": r.get::<_, f64>(9)?,
+                "hsn_code": r.get::<_, Option<String>>(10)?,
             }))
         })
         .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
@@ -1491,6 +1565,9 @@ async fn api_sales_get(
         Some(sale["amount_tendered"].as_f64().unwrap_or(0.0)),
         Some(sale["change_due"].as_f64().unwrap_or(0.0)),
         Some(sale["round_off"].as_f64().unwrap_or(0.0)),
+        sale["customer_name"].as_str(),
+        sale["customer_phone"].as_str(),
+        sale["cashier"].as_str(),
     );
 
     ok_json(json!({ "sale": sale, "items": items, "payments": payments, "receipt": receipt }))
@@ -1721,6 +1798,22 @@ async fn api_sales_create(
         })
         .collect();
 
+    // Resolve customer name/phone for receipt header
+    let (customer_name_opt, customer_phone_opt) = if let Some(cid) = customer_id {
+        match db.query_row(
+            "SELECT name, phone FROM customers WHERE id = ?1",
+            params![cid],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
+        ) {
+            Ok((name, phone)) => (Some(name), phone),
+            Err(_) => (None, None),
+        }
+    } else {
+        (None, None)
+    };
+    let customer_name = customer_name_opt.as_deref();
+    let customer_phone = customer_phone_opt.as_deref();
+
     let receipt = generate_receipt(
         &inv,
         &cfg,
@@ -1734,6 +1827,9 @@ async fn api_sales_create(
         Some(tendered),
         Some(change),
         Some(round_off),
+        customer_name,
+        customer_phone,
+        Some(&actor.username),
     );
 
     ok_json(json!({
@@ -2415,11 +2511,22 @@ async fn api_purchases_list(
     require_api_role(&db, &headers, STOCK_PAGE_ROLES)?;
     let search = q.search.unwrap_or_default().trim().to_string();
     let date = q.date.unwrap_or_default().trim().to_string();
+    let from = q.from.unwrap_or_default().trim().to_string();
+    let to = q.to.unwrap_or_default().trim().to_string();
+    let limit = q.limit.unwrap_or(100).clamp(1, 2000);
     let mut wheres = Vec::new();
     let mut vals: Vec<rusqlite::types::Value> = Vec::new();
     if !date.is_empty() {
         wheres.push("date(created_at) = ?".to_string());
         vals.push(rusqlite::types::Value::Text(date));
+    }
+    if !from.is_empty() {
+        wheres.push("date(created_at) >= ?".to_string());
+        vals.push(rusqlite::types::Value::Text(from));
+    }
+    if !to.is_empty() {
+        wheres.push("date(created_at) <= ?".to_string());
+        vals.push(rusqlite::types::Value::Text(to));
     }
     if !search.is_empty() {
         wheres.push("(purchase_no LIKE ? OR COALESCE(supplier_name, '') LIKE ? OR COALESCE(supplier_invoice_no, '') LIKE ?)".to_string());
@@ -2434,7 +2541,7 @@ async fn api_purchases_list(
         format!("WHERE {}", wheres.join(" AND "))
     };
     let sql = format!(
-        "SELECT id, purchase_no, supplier_name, supplier_invoice_no, total_cost, notes, created_at FROM purchases {where_clause} ORDER BY id DESC LIMIT 100"
+        "SELECT id, purchase_no, supplier_name, supplier_invoice_no, total_cost, notes, created_at FROM purchases {where_clause} ORDER BY id DESC LIMIT {limit}"
     );
     let mut stmt = db.prepare(&sql).map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let rows: Vec<Value> = stmt
@@ -2822,7 +2929,16 @@ pub fn start_server(cfg: FastBillConfig) -> Result<(), String> {
         shop_name: cfg.shop_name.clone(),
         upi_id: String::new(),
         amount: 0.0,
+        subtotal: 0.0,
+        tax_amount: 0.0,
+        discount_amount: 0.0,
+        total: 0.0,
+        payment_type: String::new(),
         qr_svg: String::new(),
+        items: Vec::new(),
+        customer_name: String::new(),
+        receipt_title: String::new(),
+        receipt_text: String::new(),
         updated_at: Utc::now().timestamp_millis(),
     };
     let state = Arc::new(AppState {
@@ -2839,8 +2955,10 @@ pub fn start_server(cfg: FastBillConfig) -> Result<(), String> {
         .route("/pos", get(serve_pos))
         .route("/dashboard", get(serve_dashboard))
         .route("/stock", get(serve_stock))
-        .route("/upi-qrcode", get(serve_upi_qrcode))
+        .route("/upi-qrcode", get(serve_customer_screen))
+        .route("/customer-screen", get(serve_customer_screen))
         .route("/labels", get(serve_labels))
+        .route("/print", get(serve_print))
         .route("/app.js", get(serve_app_js))
         .route("/api/auth/users", get(api_auth_users))
         .route("/api/auth/login", post(api_auth_login))

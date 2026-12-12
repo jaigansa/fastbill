@@ -319,35 +319,6 @@ fn ensure_product_columns(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 
-fn ensure_purchases_tables(conn: &Connection) -> Result<(), String> {
-    conn.execute_batch(
-        r#"
-        CREATE TABLE IF NOT EXISTS purchases (
-          id INTEGER PRIMARY KEY,
-          purchase_no TEXT UNIQUE NOT NULL,
-          supplier_name TEXT,
-          supplier_invoice_no TEXT,
-          total_cost REAL NOT NULL DEFAULT 0,
-          notes TEXT,
-          created_at TEXT NOT NULL DEFAULT (datetime('now'))
-        );
-        CREATE TABLE IF NOT EXISTS purchase_items (
-          id INTEGER PRIMARY KEY,
-          purchase_id INTEGER NOT NULL REFERENCES purchases(id) ON DELETE CASCADE,
-          product_id INTEGER REFERENCES products(id),
-          sku TEXT,
-          name TEXT NOT NULL,
-          unit TEXT NOT NULL,
-          quantity REAL NOT NULL,
-          unit_cost REAL NOT NULL DEFAULT 0,
-          line_total REAL NOT NULL DEFAULT 0
-        );
-        CREATE INDEX IF NOT EXISTS idx_purchases_created ON purchases(created_at);
-        "#,
-    )
-    .map_err(|e| e.to_string())
-}
-
 pub fn ensure_default_units(conn: &Connection) -> Result<(), String> {
     if !table_exists(conn, "units")? {
         return Ok(());
@@ -411,7 +382,6 @@ pub fn open_db() -> Result<Connection, String> {
         .map_err(|e| format!("pragma: {e}"))?;
     ensure_sales_discount_columns(&conn)?;
     ensure_product_columns(&conn)?;
-    ensure_purchases_tables(&conn)?;
     ensure_default_units(&conn)?;
     ensure_users_tables(&conn)?;
     Ok(conn)

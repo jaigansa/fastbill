@@ -51,17 +51,71 @@ pub fn list_available_printers() -> Vec<PrinterDevice> {
     out
 }
 
+fn append_escpos_code128(out: &mut Vec<u8>, value: &str) {
+    // Best-effort native ESC/POS barcode (CODE128, subset B). Many raw thermal printers support this.
+    let mut data: Vec<u8> = Vec::with_capacity(value.len() + 2);
+    data.extend_from_slice(b"{B");
+    data.extend_from_slice(value.as_bytes());
+    if data.len() > 255 {
+        return;
+    }
+    out.extend_from_slice(b"\x1b\x61\x01"); // center
+    out.extend_from_slice(b"\x1d\x68\x50"); // barcode height = 80 dots
+    out.extend_from_slice(b"\x1d\x77\x02"); // module width
+    out.extend_from_slice(b"\x1d\x48\x02"); // HRI below
+    out.extend_from_slice(b"\x1d\x66\x00"); // HRI font A
+    out.extend_from_slice(b"\x1d\x6b\x49"); // GS k m = CODE128
+    out.push(data.len() as u8);
+    out.extend_from_slice(&data);
+    out.extend_from_slice(b"\x1b\x61\x00"); // left align (line break handled by caller)
+}
+
 pub fn build_escpos_payload(text: &str) -> Vec<u8> {
     let normalized = text.replace("\r\n", "\n").replace('\r', "\n").replace('₹', "Rs.");
-    let mut out = Vec::with_capacity(normalized.len() + 16);
-    out.extend_from_slice(b"\x1b\x40");
-    for ch in normalized.chars() {
-        let code = ch as u32;
-        if code == 0x09 || code == 0x0a || (0x20..=0x7e).contains(&code) {
-            out.push(code as u8);
-        } else {
-            out.push(b' ');
+    let lines: Vec<&str> = normalized.split('\n').collect();
+    let mut out = Vec::with_capacity(normalized.len() + 96);
+    out.extend_from_slice(b"\x1b\x40"); // init
+
+    let mut i = 0usize;
+    while i < lines.len() {
+        if i > 0 {
+            out.push(b'\n');
         }
+        let line = lines[i];
+        let next = lines.get(i + 1).copied().unwrap_or("");
+        let is_barcode_art = !line.trim().is_empty() && line.chars().all(|c| c == ' ' || c == '█');
+        let barcode_value = next.trim();
+        let is_barcode_value = !barcode_value.is_empty()
+            && barcode_value.len() <= 48
+            && barcode_value
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.');
+
+        if is_barcode_art && is_barcode_value {
+            // Emit native ESC/POS CODE128 for raw printers (includes HRI text); skip art+text lines.
+            append_escpos_code128(&mut out, barcode_value);
+            i += 2;
+            continue;
+        }
+
+        let is_rule = !line.is_empty() && line.chars().all(|c| c == '-' || c == '=');
+        if is_rule {
+            out.extend_from_slice(b"\x1b\x45\x01"); // emphasized/bold on for separator lines
+        }
+        for ch in line.chars() {
+            let code = ch as u32;
+            if code == 0x09 || (0x20..=0x7e).contains(&code) {
+                out.push(code as u8);
+            } else if ch == '█' {
+                out.push(b'#'); // fallback for non-matched barcode art
+            } else {
+                out.push(b' ');
+            }
+        }
+        if is_rule {
+            out.extend_from_slice(b"\x1b\x45\x00"); // bold off
+        }
+        i += 1;
     }
     out.extend_from_slice(b"\n\n\n\n\n\n\n\x1d\x56\x00");
     out
@@ -205,5 +259,38 @@ mod tests {
         assert!(payload.starts_with(b"\x1b\x40"));
         assert!(payload.ends_with(b"\x1d\x56\x00"));
         assert!(payload.windows(3).any(|w| w == b"Rs."));
+    }
+
+    #[test]
+    fn escpos_payload_bolds_rule_lines() {
+        let payload = build_escpos_payload("Header\n----------\nItem\n");
+        // bold on/off around separator line
+        assert!(payload.windows(3).any(|w| w == b"\x1b\x45\x01"));
+        assert!(payload.windows(3).any(|w| w == b"\x1b\x45\x00"));
+        // plain text lines still present
+        let s = String::from_utf8_lossy(&payload);
+        assert!(s.contains("Header"));
+        assert!(s.contains("Item"));
+    }
+
+    #[test]
+    fn escpos_payload_maps_block_barcode_to_ascii() {
+        let payload = build_escpos_payload("██ █  █\n");
+        let s = String::from_utf8_lossy(&payload);
+        assert!(s.contains("## #  #"));
+    }
+
+    #[test]
+    fn escpos_payload_emits_native_code128_for_receipt_barcode() {
+        let payload = build_escpos_payload("Total\n------------------------------------------------\n██ █  █\nINV-123\n------------------------------------------------\n");
+        // GS k (CODE128) + HRI below
+        assert!(payload.windows(2).any(|w| w == b"\x1d\x6b"));
+        assert!(payload.windows(3).any(|w| w == b"\x1d\x48\x02"));
+        // CODE128 subset B prefix + value bytes
+        assert!(payload.windows(2).any(|w| w == b"{B"));
+        assert!(payload.windows(7).any(|w| w == b"INV-123"));
+        // raw barcode art should not be printed as hashes in this case
+        let s = String::from_utf8_lossy(&payload);
+        assert!(!s.contains("## #  #"));
     }
 }

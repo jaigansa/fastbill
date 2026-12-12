@@ -73,7 +73,7 @@ pub fn normalize_ean13(raw: &str) -> Option<String> {
     None
 }
 
-fn encode_ean13_modules(ean13: &str) -> String {
+pub fn encode_ean13_modules(ean13: &str) -> String {
     let bytes = ean13.as_bytes();
     let first = (bytes[0] - b'0') as usize;
     let parity = EAN_PARITY[first].as_bytes();
@@ -103,7 +103,7 @@ fn widths_to_bits(widths: &str) -> String {
     out
 }
 
-fn encode_code128b_modules(text: &str) -> Result<String, String> {
+pub fn encode_code128b_modules(text: &str) -> Result<String, String> {
     let mut values: Vec<usize> = vec![104]; // Start Code B
     for b in text.bytes() {
         if !(32..=126).contains(&b) {
@@ -236,6 +236,41 @@ pub fn generate_barcode_svg(value: &str) -> Result<BarcodeSvgResult, String> {
     })
 }
 
+/// Render a barcode as plain text (█ = bar, space = gap) for thermal receipt printing.
+pub fn generate_barcode_text(value: &str) -> Result<String, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err("Barcode value is required".to_string());
+    }
+
+    let bits = if let Some(ean) = normalize_ean13(trimmed) {
+        encode_ean13_modules(&ean)
+    } else {
+        let sanitized: String = trimmed
+            .chars()
+            .map(|c| {
+                let cp = c as u32;
+                if (0x20..=0x7e).contains(&cp) {
+                    c
+                } else {
+                    '?'
+                }
+            })
+            .collect();
+        encode_code128b_modules(&sanitized)?
+    };
+
+    let mut out = String::new();
+    for bit in bits.chars() {
+        if bit == '1' {
+            out.push('█');
+        } else {
+            out.push(' ');
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,5 +291,17 @@ mod tests {
         assert_eq!(res.format, "CODE128");
         assert_eq!(res.normalized, "FB-HB8-M8X40");
         assert!(res.svg.contains("FB-HB8-M8X40"));
+    }
+
+    #[test]
+    fn barcode_text_renders_bars() {
+        let text = generate_barcode_text("INV-Z7K9M2").unwrap();
+        // Non-empty, contains bars and gaps
+        assert!(!text.is_empty());
+        assert!(text.contains('█'));
+        assert!(text.contains(' '));
+        // EAN13 path produces fixed-length output (95 modules/bits)
+        let ean_text = generate_barcode_text("2000000000015").unwrap();
+        assert_eq!(ean_text.chars().count(), 95);
     }
 }

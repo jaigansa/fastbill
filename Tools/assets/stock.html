@@ -270,6 +270,7 @@ tbody tr.inactive-row { opacity: 0.6; }
       <a href="/pos" class="nav-tab" id="navPos">POS</a>
       <a href="/stock" class="nav-tab active">Stock</a>
       <a href="/labels" class="nav-tab" id="navLabels">Labels</a>
+      <a href="/print" class="nav-tab" id="navPrint">Print</a>
       <a href="/dashboard" class="nav-tab" id="navDashboard">Dashboard</a>
       <a href="/users" class="nav-tab" id="navUsers" style="display:none">Users</a>
     </nav>
@@ -545,7 +546,7 @@ async function loadAll() {
   const [me, shop, products, summary] = await Promise.all([
     api('/api/auth/me'),
     api('/api/shop'),
-    api(`/api/products?include_inactive=${includeInactive}&limit=2000`),
+    api(`/api/products?include_inactive=${includeInactive}&limit=10000`),
     api('/api/stock/summary'),
   ]);
   currentUser = me;

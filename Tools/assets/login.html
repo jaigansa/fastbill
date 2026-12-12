@@ -42,28 +42,17 @@ body {
 .card-head h1 { margin: 0; font-size: 20px; font-weight: 700; }
 .card-head p { margin: 4px 0 0; font-size: 13px; color: #CBD5E1; }
 .card-body { padding: 22px 24px; display: flex; flex-direction: column; gap: 16px; }
-.user-pills { display: flex; flex-wrap: wrap; gap: 8px; }
-.user-pill {
+.user-select {
+  width: 100%;
+  padding: 10px 12px;
   border: 1px solid var(--color-border);
-  background: var(--color-muted);
+  border-radius: 6px;
+  font-size: 14px;
+  font-family: inherit;
+  background: #fff;
   color: var(--color-fg);
-  border-radius: 8px;
-  padding: 7px 11px;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
 }
-.user-pill:hover { border-color: var(--color-accent); }
-.user-pill.active {
-  background: #ECFDF5;
-  border-color: var(--color-accent);
-  color: #065F46;
-}
-.user-pill .role-sub { font-size: 10px; font-weight: 500; color: var(--color-muted-fg); text-transform: uppercase; letter-spacing: 0.04em; }
+.user-select:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .field { display: flex; flex-direction: column; gap: 5px; }
 .field label { font-size: 12px; font-weight: 600; color: var(--color-primary); }
 input {
@@ -106,8 +95,10 @@ input:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2p
   <form class="card-body" id="loginForm">
     <div class="err" id="errBox"></div>
     <div id="pillsWrap" style="display:none;">
-      <div style="font-size:12px;font-weight:600;color:#475569;margin-bottom:6px;">Select User</div>
-      <div class="user-pills" id="userPills"></div>
+      <label for="userSelect" style="font-size:12px;font-weight:600;color:#475569;margin-bottom:6px;display:block;">Select User</label>
+      <select id="userSelect" class="user-select">
+        <option value="">Select a user...</option>
+      </select>
     </div>
     <div class="field">
       <label for="username">Username</label>
@@ -131,11 +122,10 @@ const roleLabels = {
 let usersList = [];
 
 function selectUser(username) {
-  document.getElementById('username').value = username;
-  document.querySelectorAll('.user-pill').forEach(el => {
-    el.classList.toggle('active', el.dataset.username === username);
-  });
-  document.getElementById('pin').focus();
+  document.getElementById('username').value = username || '';
+  const sel = document.getElementById('userSelect');
+  if (sel) sel.value = username || '';
+  if (username) document.getElementById('pin').focus();
 }
 
 async function init() {
@@ -144,16 +134,18 @@ async function init() {
     if (r.ok) {
       const data = await r.json();
       if (data.shop_name) document.getElementById('shopTitle').textContent = data.shop_name;
-      usersList = Array.isArray(data.users) ? data.users : [];
+      usersList = (Array.isArray(data.users) ? data.users : []).filter(u => {
+        const role = String(u.role || '').toLowerCase();
+        const username = String(u.username || '').toLowerCase();
+        return role !== 'admin' && username !== 'admin';
+      });
       if (usersList.length) {
         document.getElementById('pillsWrap').style.display = 'block';
-        const wrap = document.getElementById('userPills');
-        wrap.innerHTML = usersList.map(u => `
-          <button type="button" class="user-pill" data-username="${u.username}" onclick="selectUser('${u.username}')">
-            <span>${u.display_name}</span>
-            <span class="role-sub">${roleLabels[u.role] || u.role}</span>
-          </button>
-        `).join('');
+        const sel = document.getElementById('userSelect');
+        sel.innerHTML = '<option value="">Select a user...</option>' + usersList.map(u =>
+          `<option value="${u.username}">${u.display_name} (${roleLabels[u.role] || u.role})</option>`
+        ).join('');
+        sel.onchange = () => selectUser(sel.value);
         selectUser(usersList[0].username);
       }
     }

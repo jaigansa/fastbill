@@ -53,6 +53,8 @@ let gstEnabled = false;
 let taxRatePercent = 18;
 let taxName = 'GST';
 let shopSettings = { shop_name: 'FastBill', receipt_header: '', receipt_footer: 'Thank you for visiting!', upi_id: '', receipt_width: 48 };
+let searchReqSeq = 0;
+let productGridLimit = 12;
 
 // ---------- Toast Notifications ----------
 function showToast(message, type = 'info') {
@@ -102,6 +104,30 @@ function closeModal() {
     lastFocusedEl.focus();
   }
   lastFocusedEl = null;
+}
+
+function trapModalFocus(e) {
+  if (!modalBackdrop || modalBackdrop.style.display !== 'flex' || e.key !== 'Tab') return;
+  const dlg = $('modal-dialog');
+  if (!dlg) return;
+  const focusables = Array.from(dlg.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'))
+    .filter(el => !el.disabled && el.getAttribute('aria-hidden') !== 'true' && (el.offsetParent !== null || getComputedStyle(el).position === 'fixed'));
+  if (focusables.length === 0) {
+    e.preventDefault();
+    dlg.setAttribute('tabindex', '-1');
+    dlg.focus();
+    return;
+  }
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  const active = document.activeElement;
+  if (e.shiftKey && (active === first || !dlg.contains(active))) {
+    e.preventDefault();
+    last.focus();
+  } else if (!e.shiftKey && (active === last || !dlg.contains(active))) {
+    e.preventDefault();
+    first.focus();
+  }
 }
 
 function openModal({ title, bodyHtml, submitLabel = 'Save', submitClass = 'primary', extraFooterHtml = '', onRender, onSubmit, onCancel }) {
@@ -213,7 +239,7 @@ function getSelectedCustomer() {
   return (window.__customers || []).find(c => Number(c.id) === Number(selectedCustomerId)) || null;
 }
 
-function selectCustomer(c) {
+function selectCustomer(c, opts = {}) {
   selectedCustomerId = c ? Number(c.id) : null;
   if (customerSearchEl) {
     customerSearchEl.value = c ? (c.name + (c.phone ? ' (' + c.phone + ')' : '')) : '';
@@ -221,6 +247,7 @@ function selectCustomer(c) {
   }
   if (customerClearBtn) customerClearBtn.style.display = c ? 'inline-flex' : 'none';
   if (customerDropdownEl) customerDropdownEl.style.display = 'none';
+  if (opts.syncDisplay !== false) pushCustomerDisplayContext();
 }
 
 function renderCustomerDropdown(queryText) {
@@ -478,8 +505,8 @@ async function printReceiptText(text, isModal) {
       showToast('Sent receipt to ' + target, 'success');
       return;
     } catch (e) {
-      showToast('Printer error (' + target + '): ' + e.message, 'error');
-      return;
+      showToast('Printer error (' + target + '): ' + e.message + '. Using browser print.', 'error');
+      // fall through to browser print as fallback
     }
   }
   if (isModal) document.body.classList.add('printing-modal');
@@ -536,6 +563,16 @@ function cartGrandTotal() {
   const gross = subtotal + tax;
   const rawTotal = Math.max(0, gross - cartDiscountAmount(gross));
   return Math.round(rawTotal);
+}
+
+function cartTotals() {
+  const subtotal = cartSubtotal();
+  const tax = cartTaxAmount(subtotal);
+  const gross = subtotal + tax;
+  const discount = cartDiscountAmount(gross);
+  const rawTotal = Math.max(0, gross - discount);
+  const total = Math.round(rawTotal);
+  return { subtotal, discount, gross, tax, total };
 }
 
 function render() {
@@ -617,6 +654,7 @@ function render() {
     topDue.textContent = '₹' + due.toFixed(2);
     topDue.style.color = due > 0 ? '#D97706' : '#059669';
   }
+  scheduleCustomerDisplaySync();
 }
 
 window.stepQty = function(i, delta) {
@@ -626,6 +664,11 @@ window.stepQty = function(i, delta) {
   if (next <= 0) {
     cart.splice(i, 1);
   } else {
+    const stockQty = Number(it.stock_qty);
+    if (Number.isFinite(stockQty) && next > stockQty) {
+      showToast('Only ' + stockQty + ' ' + it.unit + ' available for ' + it.name + '.', 'warn');
+      return;
+    }
     it.quantity = next;
     it.line_total = it.quantity * it.unit_price;
   }
@@ -639,7 +682,14 @@ window.setQty = function(i, rawVal) {
   if (isNaN(val) || val <= 0) {
     cart.splice(i, 1);
   } else {
-    it.quantity = Number(val.toFixed(3));
+    const next = Number(val.toFixed(3));
+    const stockQty = Number(it.stock_qty);
+    if (Number.isFinite(stockQty) && next > stockQty) {
+      showToast('Only ' + stockQty + ' ' + it.unit + ' available for ' + it.name + '.', 'warn');
+      render();
+      return;
+    }
+    it.quantity = next;
     it.line_total = it.quantity * it.unit_price;
   }
   render();
@@ -720,25 +770,51 @@ async function addProduct(id, qty = 1, productObj = null) {
   const p = productObj || (window.__products || []).find(x => x.id === id);
   if (!p) return;
   const addQty = Number(qty) > 0 ? Number(qty) : 1;
-  const existing = cart.findIndex(x => x.product_id === id);
-  if (existing >= 0) {
-    cart[existing].quantity = Number((cart[existing].quantity + addQty).toFixed(3));
-    cart[existing].line_total = cart[existing].quantity * cart[existing].unit_price;
+  const existingIdx = cart.findIndex(x => x.product_id === id);
+  const stockQty = Number(p.quantity);
+  const stockKnown = Number.isFinite(stockQty);
+  if (existingIdx >= 0) {
+    const existing = cart[existingIdx];
+    if (existing.weight) {
+      showToast(existing.name + ' is weighed. Use Weigh to update its weight/quantity.', 'warn');
+      return;
+    }
+    const nextQty = Number((existing.quantity + addQty).toFixed(3));
+    if (stockKnown && nextQty > stockQty) {
+      showToast('Only ' + stockQty + ' ' + p.unit + ' available for ' + p.name + '.', 'warn');
+      return;
+    }
+    existing.quantity = nextQty;
+    existing.line_total = existing.quantity * existing.unit_price;
   } else {
-    cart.push({ product_id: p.id, sku: p.sku, name: p.name, unit: p.unit, quantity: addQty, unit_price: p.sale_price, line_total: addQty * p.sale_price });
+    if (stockKnown && addQty > stockQty) {
+      showToast('Only ' + stockQty + ' ' + p.unit + ' available for ' + p.name + '.', 'warn');
+      return;
+    }
+    cart.push({ product_id: p.id, sku: p.sku, name: p.name, unit: p.unit, quantity: addQty, unit_price: p.sale_price, line_total: addQty * p.sale_price, stock_qty: stockKnown ? stockQty : null });
   }
   render();
 }
 
 async function search(submitEnter = false) {
   const raw = searchEl.value.trim();
-  if (!raw) { window.__searchQty = 1; renderProducts(window.__products); return; }
+  if (!raw) { window.__searchQty = 1; productGridLimit = 12; renderProducts(window.__products); return; }
   const m = raw.match(/^([0-9]+(?:[.][0-9]+)?)[ ]*[xX*](.*)$/);
   const qty = m ? parseFloat(m[1]) : 1;
   window.__searchQty = qty > 0 ? qty : 1;
   const q = m ? m[2].trim() : raw;
-  if (!q) { renderProducts(window.__products); return; }
-  const results = await api('/api/products?search=' + encodeURIComponent(q));
+  if (!q) { productGridLimit = 12; renderProducts(window.__products); return; }
+  productGridLimit = 12;
+  const seq = ++searchReqSeq;
+  let results;
+  try {
+    results = await api('/api/products?search=' + encodeURIComponent(q));
+  } catch (e) {
+    if (seq !== searchReqSeq) return;
+    showToast('Search failed: ' + e.message, 'error');
+    return;
+  }
+  if (seq !== searchReqSeq) return; // stale response
   if (submitEnter && results.length > 0 && qty > 0) {
     const qLow = q.toLowerCase();
     const exact = results.find(p => (p.barcode || '').toLowerCase() === qLow || (p.sku || '').toLowerCase() === qLow);
@@ -747,6 +823,7 @@ async function search(submitEnter = false) {
       await addProduct(chosen.id, qty, chosen);
       searchEl.value = '';
       window.__searchQty = 1;
+      productGridLimit = 12;
       renderProducts(window.__products);
       showToast('Added ' + qty + ' × ' + chosen.name, 'success');
       return;
@@ -911,7 +988,9 @@ function renderProducts(products) {
     box.innerHTML = '<div class="cart-empty" style="grid-column:1/-1">No matching products found.</div>';
     return;
   }
-  products.slice(0, 12).forEach(p => {
+  const limit = Math.max(12, productGridLimit || 12);
+  const visible = products.slice(0, limit);
+  visible.forEach(p => {
     const qty = Number(p.quantity || 0);
     const threshold = Number(p.low_stock_threshold || 0);
     const isLow = qty <= threshold;
@@ -934,12 +1013,33 @@ function renderProducts(products) {
       if (q !== 1) {
         searchEl.value = '';
         window.__searchQty = 1;
+        productGridLimit = 12;
         renderProducts(window.__products);
         showToast('Added ' + q + ' × ' + p.name, 'success');
       }
     };
     box.appendChild(btn);
   });
+  if (products.length > visible.length) {
+    const moreWrap = document.createElement('div');
+    moreWrap.className = 'cart-empty';
+    moreWrap.style.gridColumn = '1/-1';
+    moreWrap.style.display = 'flex';
+    moreWrap.style.justifyContent = 'space-between';
+    moreWrap.style.alignItems = 'center';
+    moreWrap.style.gap = '10px';
+    moreWrap.innerHTML = '<span>Showing ' + visible.length + ' of ' + products.length + ' matches.</span>';
+    const moreBtn = document.createElement('button');
+    moreBtn.type = 'button';
+    moreBtn.className = 'btn secondary sm';
+    moreBtn.textContent = 'Show more';
+    moreBtn.onclick = () => {
+      productGridLimit = Math.min(products.length, (productGridLimit || 12) + 12);
+      renderProducts(products);
+    };
+    moreWrap.appendChild(moreBtn);
+    box.appendChild(moreWrap);
+  }
 }
 
 searchEl.oninput = () => { clearTimeout(window.__searchTimer); window.__searchTimer = setTimeout(() => search(false), 250); };
@@ -957,7 +1057,7 @@ on('weighBtn', 'onclick', async () => {
       last.quantity = scaleWeight;
       last.line_total = scaleWeight * last.unit_price;
       render();
-      showToast('Weighed ' + scaleWeight.toFixed(3) + ' kg for ' + last.name, 'success');
+      showToast('Weighed ' + scaleWeight.toFixed(3) + ' kg for ' + last.name + '. Quantity updated to weight.', 'success');
     } else {
       showToast('Scale reading: ' + scaleWeight.toFixed(3) + ' kg', 'info');
     }
@@ -1099,11 +1199,14 @@ function clearPayments() {
 
 async function checkout(extraPayload) {
   if (!cart.length) return showToast('Cart is empty.', 'warn');
+  customerDisplayMode = 'billing';
   const total = cartGrandTotal();
   const paid = payments.reduce((s, p) => s + Number(p.amount || 0), 0);
   if (paid + 0.005 < total) return showToast('Payments do not cover total. Due: ₹' + (total - paid).toFixed(2), 'warn');
 
   try {
+    const displayTotals = cartTotals();
+    const displayItems = cart.map(it => ({ name: it.name, quantity: it.quantity, unit: it.unit, unit_price: it.unit_price, line_total: it.line_total }));
     const payload = {
       payments: payments,
       items: cart,
@@ -1112,6 +1215,7 @@ async function checkout(extraPayload) {
       discount_value: discountValue,
       ...(extraPayload || {})
     };
+    delete payload.__displayMethod;
     const sale = await api('/api/sales', { method: 'POST', body: payload });
     receiptWrapEl.style.display = 'block';
     receiptEl.textContent = sale.receipt || JSON.stringify(sale, null, 2);
@@ -1129,6 +1233,22 @@ async function checkout(extraPayload) {
     window.__products = await api('/api/products');
     renderProducts(window.__products);
     await loadCustomers();
+    const payType = (extraPayload && extraPayload.__displayMethod) || ((payload.payments && payload.payments[0] && payload.payments[0].type) ? String(payload.payments[0].type).toUpperCase() : 'PAID');
+    const isUpi = String(payType).toLowerCase() === 'upi';
+    customerDisplayHoldUntil = Date.now() + (isUpi ? 12000 : 7000);
+    pushCustomerDisplay(isUpi ? 'paid' : 'thankyou', {
+      amount: displayTotals.total,
+      subtotal: displayTotals.subtotal,
+      tax_amount: displayTotals.tax,
+      discount_amount: displayTotals.discount,
+      total: displayTotals.total,
+      payment_type: payType,
+      items: displayItems,
+    }, true);
+    setTimeout(() => {
+      customerDisplayHoldUntil = 0;
+      pushCustomerDisplay('idle', { amount: 0, subtotal: 0, tax_amount: 0, discount_amount: 0, total: 0, payment_type: '', items: [] }, true);
+    }, isUpi ? 12000 : 7000);
     showToast(changeAmt > 0 ? ('Sale completed! Return change: ₹' + changeAmt.toFixed(2)) : 'Sale completed!', 'success');
   } catch (e) {
     showToast('Checkout failed: ' + e.message, 'error');
@@ -1205,15 +1325,58 @@ function openCashModal() {
 
 on('cashBtn', 'onclick', openCashModal);
 on('cardBtn', 'onclick', () => { if (!cart.length) return showToast('Cart is empty.', 'warn'); payments = [{ type: 'card', amount: cartGrandTotal() }]; checkout(); });
-function pushUpiDisplay(status, amount) {
-  api('/api/upi-display', { method: 'POST', body: { status, amount } }).catch(() => {});
+
+let customerDisplayHoldUntil = 0;
+let customerDisplayTimer = null;
+let customerDisplayMode = 'billing'; // billing | receipt
+function customerDisplayPayload(status, overrides = {}) {
+  const totals = cartTotals();
+  return {
+    status,
+    amount: overrides.total ?? totals.total,
+    subtotal: totals.subtotal,
+    tax_amount: totals.tax,
+    discount_amount: totals.discount,
+    total: totals.total,
+    payment_type: overrides.payment_type || (payments[0] ? payments[0].type : ''),
+    items: cart.map(it => ({ name: it.name, quantity: it.quantity, unit: it.unit, unit_price: it.unit_price, line_total: it.line_total })),
+    ...overrides,
+  };
+}
+function pushCustomerDisplay(status, overrides = {}, force = false) {
+  const now = Date.now();
+  if (!force && now < customerDisplayHoldUntil && status !== 'paying' && status !== 'receipt') return;
+  const payload = (status === 'thankyou' || status === 'paid' || status === 'receipt')
+    ? { status, ...overrides }
+    : customerDisplayPayload(status, overrides);
+  api('/api/upi-display', { method: 'POST', body: payload }).catch(() => {});
+}
+function pushCustomerDisplayContext(force = false) {
+  if (!force && Date.now() < customerDisplayHoldUntil) return;
+  if (customerDisplayMode === 'receipt' && !force) return;
+  if (cart.length > 0) pushCustomerDisplay('billing', {}, force);
+  else pushCustomerDisplay('idle', { amount: 0, subtotal: 0, tax_amount: 0, discount_amount: 0, total: 0, payment_type: '', items: [] }, force);
+}
+function scheduleCustomerDisplaySync() {
+  clearTimeout(customerDisplayTimer);
+  customerDisplayTimer = setTimeout(() => {
+    // New billing activity should override thank-you/paid hold.
+    if (cart.length > 0 && Date.now() < customerDisplayHoldUntil) {
+      customerDisplayHoldUntil = 0;
+      customerDisplayMode = 'billing';
+    }
+    if (Date.now() < customerDisplayHoldUntil) return;
+    if (customerDisplayMode === 'receipt' && cart.length === 0) return;
+    if (cart.length > 0) customerDisplayMode = 'billing';
+    pushCustomerDisplayContext();
+  }, 120);
 }
 
 async function openUpiQrModal() {
   if (!cart.length) return showToast('Cart is empty.', 'warn');
   const total = cartGrandTotal();
   const upiId = (shopSettings.upi_id || '').trim();
-  pushUpiDisplay('paying', total);
+  pushCustomerDisplay('paying', { total, amount: total, payment_type: 'upi' }, true);
   let qrHtml = '<div style="padding:14px;background:var(--color-bg);border:1px solid var(--color-border);border-radius:var(--radius-sm);font-size:0.85rem;color:var(--color-muted-fg)">No Shop UPI ID configured yet. Double-click the Shop Name (or press <strong>Ctrl+Shift+B</strong>) to set your UPI ID for dynamic QR codes.</div>';
   if (upiId) {
     const upiUri = 'upi://pay?pa=' + encodeURIComponent(upiId) + '&pn=' + encodeURIComponent(shopSettings.shop_name) + '&am=' + total.toFixed(2) + '&cu=INR';
@@ -1234,14 +1397,12 @@ async function openUpiQrModal() {
         '<div class="tnum" style="font-size:1.75rem;font-weight:700;color:var(--color-fg)">₹' + total.toFixed(2) + '</div>' +
         qrHtml +
       '</div>',
-    onCancel: () => pushUpiDisplay('idle', 0),
+    onCancel: () => { if (cart.length) pushCustomerDisplay('billing', {}, true); else pushCustomerDisplay('idle', { amount: 0, total: 0, subtotal: 0, tax_amount: 0, discount_amount: 0, items: [] }, true); },
     onSubmit: async () => {
       onModalCancelCb = null;
       closeModal();
       payments = [{ type: 'upi', amount: total }];
-      await checkout();
-      pushUpiDisplay('paid', total);
-      setTimeout(() => pushUpiDisplay('idle', 0), 5000);
+      await checkout({ __displayMethod: 'UPI' });
     }
   });
 }
@@ -1657,6 +1818,22 @@ window.viewReceipt = async (saleId) => {
   try {
     const data = await api('/api/sales/' + saleId);
     const s = data.sale || {};
+    customerDisplayMode = 'receipt';
+    const rt = String(data.receipt || '')
+      .split('\n')
+      .filter(line => !/^(Customer:|Phone:)/i.test(line.trim()))
+      .join('\n');
+    pushCustomerDisplay('receipt', {
+      amount: Number(s.total || 0),
+      subtotal: Number(s.subtotal || 0),
+      tax_amount: Number(s.tax_amount || 0),
+      discount_amount: Number(s.discount_amount || 0),
+      total: Number(s.total || 0),
+      payment_type: s.payment_type || '',
+      receipt_title: s.invoice_no || 'Past Receipt',
+      receipt_text: rt,
+      items: Array.isArray(data.items) ? data.items.map(it => ({ name: it.name, quantity: it.quantity, unit: it.unit, unit_price: it.unit_price, line_total: it.line_total })) : [],
+    }, true);
     openModal({
       title: 'Invoice ' + (s.invoice_no || ''),
       submitLabel: 'Print Receipt',
@@ -1671,7 +1848,11 @@ window.viewReceipt = async (saleId) => {
         const delBtn = $('deleteReceiptModalBtn');
         if (delBtn) delBtn.onclick = () => window.deleteReceipt(s.id, s.invoice_no);
       },
-      onCancel: () => document.body.classList.remove('printing-modal'),
+      onCancel: () => {
+        document.body.classList.remove('printing-modal');
+        customerDisplayMode = 'billing';
+        pushCustomerDisplayContext(true);
+      },
       onSubmit: async () => {
         await printReceiptText(data.receipt || '', true);
       }
@@ -1963,6 +2144,10 @@ document.addEventListener('click', e => {
   if (!e.target.closest || !e.target.closest('.row-actions')) closeActionMenus();
 });
 document.addEventListener('keydown', e => {
+  if (e.key === 'Tab') {
+    trapModalFocus(e);
+    return;
+  }
   if (e.key === 'Escape') {
     closeActionMenus();
     if (modalBackdrop.style.display === 'flex') closeModal();
@@ -2118,4 +2303,7 @@ on('sSearch', 'oninput', () => loadStockPanel());
 on('sShowInactive', 'onchange', () => loadStockPanel());
 on('sRefresh', 'onclick', () => loadStockPanel());
 
-load().catch(console.error);
+load().catch((e) => {
+  console.error(e);
+  showToast('Failed to load POS data: ' + (e && e.message ? e.message : e), 'error');
+});

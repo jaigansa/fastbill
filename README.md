@@ -10,7 +10,7 @@ FastBill is an offline-first Point of Sale (POS), inventory, and customer credit
 |---|---|---|
 | **POS Cashier Screen** | `http://localhost:8080/` (or `/pos`) | Billing, barcode/name search, weight scale, payments, receipts |
 | **Owner Dashboard** | `http://localhost:8080/dashboard` | Today's sales KPIs, bar chart, low-stock alerts, recent invoices, DB backup |
-| **Customer UPI Display** | `http://localhost:8080/upi-qrcode` | Live second-screen display showing bill amount & dynamic UPI QR code |
+| **Customer Display** | `http://localhost:8080/customer-screen` (alias: `/upi-qrcode`) | Live second-screen display showing bill items, totals, UPI QR for payment, and thank-you/review states |
 | **Health Check** | `http://localhost:8080/healthz` | Returns `{"ok":true,"service":"fastbill"}` |
 
 ### Opening in Normal Browser Mode vs. Kiosk Mode
@@ -107,7 +107,7 @@ Brand and receipt settings are hidden from the public cashier bar and protected 
 |---|---|
 | **Cash** | Opens the **Cash Payment** modal with quick note buttons (`Exact`, `₹100`, `₹200`, `₹500`, `₹1000`, `₹2000`), calculates **Change to Return** live, and prints **Cash Given** & **Change** on the receipt. |
 | **Card** | Completes the sale as a card payment. |
-| **UPI** | Opens the **UPI Payment** modal with an offline-generated SVG QR code (`upi://pay?...`) and pushes the live QR + total to `http://localhost:8080/upi-qrcode` for the customer display. Click **Payment Received** to complete. |
+| **UPI** | Opens the **UPI Payment** modal with an offline-generated SVG QR code (`upi://pay?...`) and pushes the live QR + bill state to `http://localhost:8080/customer-screen` for the customer display. Click **Payment Received** to complete. |
 | **Credit** | Opens the **Credit / Partial Payment** modal (requires a selected customer): charge the full bill to credit, or record a partial Cash/Card/UPI payment now and post the remaining balance to the customer's credit ledger. |
 | **+ Payment Split** | Combine multiple methods on one bill (e.g., part Cash + part UPI + part Credit). |
 
