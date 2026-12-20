@@ -11,7 +11,7 @@ use crate::db::{
 use crate::fasteners_seed::seed_fasteners_dataset;
 use crate::hardware::{list_available_printers, print_escpos_receipt, test_scale_port};
 use crate::qr::{generate_qr_label_svg, generate_qr_svg};
-use crate::receipt::{generate_purchase_receipt, generate_receipt, get_receipt_width, ReceiptItem};
+use crate::receipt::{amount_in_words, generate_purchase_receipt, generate_receipt, get_receipt_width, ReceiptItem};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Redirect, Response};
@@ -599,6 +599,9 @@ async fn api_upi_display_get(State(state): State<Arc<AppState>>) -> ApiResult {
         obj.insert("shop_name".into(), json!(cfg.shop_name.clone()));
         // Never expose personal details on customer screen.
         obj.insert("customer_name".into(), json!(""));
+        let display_total = if upi.total > 0.0 { upi.total } else { upi.amount };
+        obj.insert("currency".into(), json!(cfg.currency.clone()));
+        obj.insert("amount_in_words".into(), json!(amount_in_words(display_total, &cfg.currency)));
     }
     ok_json(out)
 }
@@ -1570,7 +1573,8 @@ async fn api_sales_get(
         sale["cashier"].as_str(),
     );
 
-    ok_json(json!({ "sale": sale, "items": items, "payments": payments, "receipt": receipt }))
+    let words = amount_in_words(sale["total"].as_f64().unwrap_or(0.0), &cfg.currency);
+    ok_json(json!({ "sale": sale, "items": items, "payments": payments, "receipt": receipt, "amount_in_words": words }))
 }
 
 async fn api_sales_create(
@@ -1836,6 +1840,7 @@ async fn api_sales_create(
         "sale_id": sale_id,
         "invoice_no": inv,
         "total": total,
+        "amount_in_words": amount_in_words(total, &cfg.currency),
         "discount": discount,
         "round_off": round_off,
         "amount_tendered": tendered,
@@ -2635,7 +2640,8 @@ async fn api_purchases_get(
         &receipt_items,
         &cfg,
     );
-    ok_json(json!({ "purchase": purchase, "items": items, "receipt": receipt }))
+    let words = amount_in_words(purchase["total_cost"].as_f64().unwrap_or(0.0), &cfg.currency);
+    ok_json(json!({ "purchase": purchase, "items": items, "receipt": receipt, "amount_in_words": words }))
 }
 
 async fn api_purchases_create(
@@ -2819,9 +2825,10 @@ async fn api_purchases_create(
         &cfg,
     );
 
+    let words = amount_in_words(purchase["total_cost"].as_f64().unwrap_or(0.0), &cfg.currency);
     Ok((
         StatusCode::CREATED,
-        Json(json!({ "purchase": purchase, "items": items_json, "receipt": receipt })),
+        Json(json!({ "purchase": purchase, "items": items_json, "receipt": receipt, "amount_in_words": words })),
     ))
 }
 

@@ -102,6 +102,7 @@ body{
 .tot-row span:last-child{font-variant-numeric:tabular-nums;font-weight:700;color:var(--ink)}
 .tot-row.grand{margin-top:6px;padding-top:12px;border-top:2px solid var(--border);font-size:1.15rem;font-weight:800;color:var(--ink)}
 .tot-row.grand span:last-child{font-size:2rem;font-weight:900}
+.amt-words{font-size:.82rem;line-height:1.3;color:var(--muted);font-style:italic;text-align:right;margin-top:2px}
 
 /* Responsive */
 @media (max-width: 980px){
@@ -163,6 +164,7 @@ body{
         <div class="tot-row" id="discountRow" style="display:none"><span>Discount</span><span id="discount">-₹0.00</span></div>
         <div class="tot-row" id="taxRow" style="display:none"><span>Tax</span><span id="tax">₹0.00</span></div>
         <div class="tot-row grand"><span>Total</span><span id="total">₹0.00</span></div>
+        <div class="amt-words" id="amountInWords" style="display:none"></div>
       </div>
     </section>
   </main>
@@ -216,6 +218,16 @@ function render(d){
   taxRow.style.display = tax > 0 ? 'flex' : 'none';
   document.getElementById('tax').textContent = money(tax);
   document.getElementById('total').textContent = money(total);
+  const wordsEl = document.getElementById('amountInWords');
+  if (wordsEl) {
+    if (total > 0 && d.amount_in_words) {
+      wordsEl.textContent = d.amount_in_words;
+      wordsEl.style.display = 'block';
+    } else {
+      wordsEl.textContent = '';
+      wordsEl.style.display = 'none';
+    }
+  }
 
   // Items list
   const itemsList = document.getElementById('itemsList');

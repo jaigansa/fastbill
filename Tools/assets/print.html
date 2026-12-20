@@ -263,6 +263,10 @@ table.a4-table tfoot td {
 .inv-sum-table tr.grand td {
   font-weight: 800; font-size: 1.06em; background: #1E293B; color: #fff; border-color: #1E293B;
 }
+.inv-words-box {
+  margin-top: 8px; padding: 6px 8px; background: #F8FAFC; border: 1px solid #CBD5E1;
+  font-size: 0.85em; color: #0F172A; break-inside: avoid;
+}
 .doc-footer {
   margin-top: 14px; padding-top: 8px; border-top: 1px dashed #94A3B8;
   display: flex; justify-content: space-between; align-items: flex-end; gap: 16px;
@@ -508,6 +512,75 @@ function shopHeaderHtml(title, subtitle) {
     </div>`;
 }
 
+function amountInWords(amount, currency) {
+  const safe = Number.isFinite(Number(amount)) ? Number(amount) : 0;
+  const totalMinor = Math.round(safe * 100);
+  const neg = totalMinor < 0;
+  const absMinor = Math.abs(totalMinor);
+  const major = Math.floor(absMinor / 100);
+  const minor = absMinor % 100;
+  const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
+    'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+  const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+  const below100 = (n) => n < 20 ? ones[n] : tens[Math.floor(n / 10)] + (n % 10 ? ' ' + ones[n % 10] : '');
+  const below1000 = (n) => {
+    const h = Math.floor(n / 100), r = n % 100;
+    const p = [];
+    if (h) p.push(below100(h) + ' Hundred');
+    if (r) p.push(below100(r));
+    return p.join(' ');
+  };
+  const indian = (n) => {
+    if (n === 0) return 'Zero';
+    const p = [];
+    const crore = Math.floor(n / 10000000);
+    let r = n % 10000000;
+    if (crore) p.push(indian(crore) + ' Crore');
+    const lakh = Math.floor(r / 100000);
+    r %= 100000;
+    if (lakh) p.push(below100(lakh) + ' Lakh');
+    const thousand = Math.floor(r / 1000);
+    r %= 1000;
+    if (thousand) p.push(below100(thousand) + ' Thousand');
+    if (r) p.push(below1000(r));
+    return p.join(' ');
+  };
+  const intl = (n) => {
+    if (n === 0) return 'Zero';
+    const scales = ['', 'Thousand', 'Million', 'Billion', 'Trillion'];
+    let r = n, i = 0;
+    const g = [];
+    while (r > 0) {
+      const c = r % 1000;
+      if (c) g.push(below1000(c) + (scales[i] ? ' ' + scales[i] : ''));
+      r = Math.floor(r / 1000);
+      i++;
+    }
+    return g.reverse().join(' ');
+  };
+  const code = String(currency || 'INR').trim().toUpperCase();
+  const isInr = code === '' || code === 'INR' || code === 'RS' || code === 'RS.' || code === '₹';
+  let text;
+  if (isInr) {
+    const mu = major === 1 ? 'Rupee' : 'Rupees';
+    const miu = minor === 1 ? 'Paisa' : 'Paise';
+    if (major === 0 && minor === 0) text = 'Zero Rupees Only';
+    else if (major === 0) text = below100(minor) + ' ' + miu + ' Only';
+    else if (minor === 0) text = indian(major) + ' ' + mu + ' Only';
+    else text = indian(major) + ' ' + mu + ' and ' + below100(minor) + ' ' + miu + ' Only';
+  } else {
+    const map = { USD: ['Dollar', 'Dollars', 'Cent', 'Cents'], EUR: ['Euro', 'Euros', 'Cent', 'Cents'], GBP: ['Pound', 'Pounds', 'Penny', 'Pence'] };
+    const u = map[code] || [code, code, 'Cent', 'Cents'];
+    const mu = major === 1 ? u[0] : u[1];
+    const miu = minor === 1 ? u[2] : u[3];
+    if (major === 0 && minor === 0) text = 'Zero ' + u[1] + ' Only';
+    else if (major === 0) text = below100(minor) + ' ' + miu + ' Only';
+    else if (minor === 0) text = intl(major) + ' ' + mu + ' Only';
+    else text = intl(major) + ' ' + mu + ' and ' + below100(minor) + ' ' + miu + ' Only';
+  }
+  return neg ? 'Minus ' + text : text;
+}
+
 function docFooterHtml(noteText) {
   if (!$('pShowSig').checked) return '';
   const ftr = (state.shop && state.shop.receipt_footer) || 'Thank you!';
@@ -751,6 +824,7 @@ function renderSheet() {
           <tr class="grand"><td>Grand Total</td><td class="num">${money(s.total)}</td></tr>
         </table>
       </div>
+      <div class="inv-words-box"><strong>Amount in Words:</strong> ${esc(d.amount_in_words || amountInWords(s.total, state.shop && state.shop.currency))}</div>
       ${docFooterHtml()}`;
     $('pStatusMeta').textContent = `${s.invoice_no} · ${items.length} line(s) · ${money(s.total)}`;
   } else if (m === 'sales-list') {
@@ -826,6 +900,7 @@ function renderSheet() {
         <tbody>${rowsHtml}</tbody>
         <tfoot><tr><td colspan="4" class="num">Total Purchase Cost</td><td class="num">${money(p.total_cost)}</td></tr></tfoot>
       </table>
+      <div class="inv-words-box"><strong>Amount in Words:</strong> ${esc(d.amount_in_words || amountInWords(p.total_cost, state.shop && state.shop.currency))}</div>
       ${p.notes ? `<p style="font-size:0.88em"><strong>Notes:</strong> ${esc(p.notes)}</p>` : ''}
       ${docFooterHtml('Stock Received & Verified')}`;
     $('pStatusMeta').textContent = `${p.purchase_no} · ${items.length} line(s) · ${money(p.total_cost)}`;

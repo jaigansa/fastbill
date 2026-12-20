@@ -38,6 +38,7 @@ const discountAmtEl = $('discount-amt');
 const roundOffRowEl = $('roundoff-row');
 const roundOffAmtEl = $('roundoff-amt');
 const grandTotalEl = $('grand-total');
+const amountInWordsEl = $('amount-in-words');
 const paidAmtEl = $('paid-amt');
 const dueAmtEl = $('due-amt');
 const scaleReadoutSpan = document.querySelector('#scale-readout span');
@@ -52,7 +53,7 @@ let discountValue = 0;
 let gstEnabled = false;
 let taxRatePercent = 18;
 let taxName = 'GST';
-let shopSettings = { shop_name: 'FastBill', receipt_header: '', receipt_footer: 'Thank you for visiting!', upi_id: '', receipt_width: 48 };
+let shopSettings = { shop_name: 'FastBill', currency: 'INR', receipt_header: '', receipt_footer: 'Thank you for visiting!', upi_id: '', receipt_width: 48 };
 let searchReqSeq = 0;
 let productGridLimit = 12;
 
@@ -520,6 +521,7 @@ async function load() {
     const sName = shop.shop_name || shop.name || 'FastBill';
     shopSettings = {
       shop_name: sName,
+      currency: shop.currency || 'INR',
       receipt_header: shop.receipt_header || '',
       receipt_footer: shop.receipt_footer || 'Thank you for visiting!',
       upi_id: shop.upi_id || '',
@@ -555,6 +557,75 @@ function cartDiscountAmount(base) {
   if (discountType === 'percentage' && discountValue) return base * (discountValue / 100);
   if (discountType === 'fixed' && discountValue) return discountValue;
   return 0;
+}
+
+function amountInWords(amount, currency) {
+  const safe = Number.isFinite(Number(amount)) ? Number(amount) : 0;
+  const totalMinor = Math.round(safe * 100);
+  const neg = totalMinor < 0;
+  const absMinor = Math.abs(totalMinor);
+  const major = Math.floor(absMinor / 100);
+  const minor = absMinor % 100;
+  const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
+    'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+  const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+  const below100 = (n) => n < 20 ? ones[n] : tens[Math.floor(n / 10)] + (n % 10 ? ' ' + ones[n % 10] : '');
+  const below1000 = (n) => {
+    const h = Math.floor(n / 100), r = n % 100;
+    const p = [];
+    if (h) p.push(below100(h) + ' Hundred');
+    if (r) p.push(below100(r));
+    return p.join(' ');
+  };
+  const indian = (n) => {
+    if (n === 0) return 'Zero';
+    const p = [];
+    const crore = Math.floor(n / 10000000);
+    let r = n % 10000000;
+    if (crore) p.push(indian(crore) + ' Crore');
+    const lakh = Math.floor(r / 100000);
+    r %= 100000;
+    if (lakh) p.push(below100(lakh) + ' Lakh');
+    const thousand = Math.floor(r / 1000);
+    r %= 1000;
+    if (thousand) p.push(below100(thousand) + ' Thousand');
+    if (r) p.push(below1000(r));
+    return p.join(' ');
+  };
+  const intl = (n) => {
+    if (n === 0) return 'Zero';
+    const scales = ['', 'Thousand', 'Million', 'Billion', 'Trillion'];
+    let r = n, i = 0;
+    const g = [];
+    while (r > 0) {
+      const c = r % 1000;
+      if (c) g.push(below1000(c) + (scales[i] ? ' ' + scales[i] : ''));
+      r = Math.floor(r / 1000);
+      i++;
+    }
+    return g.reverse().join(' ');
+  };
+  const code = String(currency || 'INR').trim().toUpperCase();
+  const isInr = code === '' || code === 'INR' || code === 'RS' || code === 'RS.' || code === '₹';
+  let text;
+  if (isInr) {
+    const mu = major === 1 ? 'Rupee' : 'Rupees';
+    const miu = minor === 1 ? 'Paisa' : 'Paise';
+    if (major === 0 && minor === 0) text = 'Zero Rupees Only';
+    else if (major === 0) text = below100(minor) + ' ' + miu + ' Only';
+    else if (minor === 0) text = indian(major) + ' ' + mu + ' Only';
+    else text = indian(major) + ' ' + mu + ' and ' + below100(minor) + ' ' + miu + ' Only';
+  } else {
+    const map = { USD: ['Dollar', 'Dollars', 'Cent', 'Cents'], EUR: ['Euro', 'Euros', 'Cent', 'Cents'], GBP: ['Pound', 'Pounds', 'Penny', 'Pence'] };
+    const u = map[code] || [code, code, 'Cent', 'Cents'];
+    const mu = major === 1 ? u[0] : u[1];
+    const miu = minor === 1 ? u[2] : u[3];
+    if (major === 0 && minor === 0) text = 'Zero ' + u[1] + ' Only';
+    else if (major === 0) text = below100(minor) + ' ' + miu + ' Only';
+    else if (minor === 0) text = intl(major) + ' ' + mu + ' Only';
+    else text = intl(major) + ' ' + mu + ' and ' + below100(minor) + ' ' + miu + ' Only';
+  }
+  return neg ? 'Minus ' + text : text;
 }
 
 function cartGrandTotal() {
@@ -640,6 +711,15 @@ function render() {
     roundOffRowEl.style.display = 'none';
   }
   grandTotalEl.textContent = '₹' + total.toFixed(2);
+  if (amountInWordsEl) {
+    if (total > 0) {
+      amountInWordsEl.textContent = amountInWords(total, shopSettings.currency);
+      amountInWordsEl.style.display = 'block';
+    } else {
+      amountInWordsEl.textContent = '';
+      amountInWordsEl.style.display = 'none';
+    }
+  }
   const paid = payments.reduce((s, p) => s + Number(p.amount || 0), 0);
   const due = Math.max(0, total - paid);
   paidAmtEl.textContent = '₹' + paid.toFixed(2);

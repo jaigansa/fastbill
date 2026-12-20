@@ -109,6 +109,144 @@ fn wrap_words(text: &str, max_width: usize) -> Vec<String> {
     lines
 }
 
+fn words_below_100(n: u64) -> String {
+    const ONES: [&str; 20] = [
+        "", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine",
+        "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen",
+        "Seventeen", "Eighteen", "Nineteen",
+    ];
+    const TENS: [&str; 10] = [
+        "", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety",
+    ];
+    if n < 20 {
+        ONES[n as usize].to_string()
+    } else {
+        let t = TENS[(n / 10) as usize];
+        let o = ONES[(n % 10) as usize];
+        if o.is_empty() {
+            t.to_string()
+        } else {
+            format!("{t} {o}")
+        }
+    }
+}
+
+fn words_below_1000(n: u64) -> String {
+    let h = n / 100;
+    let rem = n % 100;
+    let mut parts = Vec::new();
+    if h > 0 {
+        parts.push(format!("{} Hundred", words_below_100(h)));
+    }
+    if rem > 0 {
+        parts.push(words_below_100(rem));
+    }
+    parts.join(" ")
+}
+
+fn indian_number_words(n: u128) -> String {
+    if n == 0 {
+        return "Zero".to_string();
+    }
+    let mut parts = Vec::new();
+    let crore = n / 10_000_000;
+    let rem = n % 10_000_000;
+    if crore > 0 {
+        parts.push(format!("{} Crore", indian_number_words(crore)));
+    }
+    let lakh = rem / 100_000;
+    let rem = rem % 100_000;
+    if lakh > 0 {
+        parts.push(format!("{} Lakh", words_below_100(lakh as u64)));
+    }
+    let thousand = rem / 1_000;
+    let rem = rem % 1_000;
+    if thousand > 0 {
+        parts.push(format!("{} Thousand", words_below_100(thousand as u64)));
+    }
+    if rem > 0 {
+        parts.push(words_below_1000(rem as u64));
+    }
+    parts.join(" ")
+}
+
+fn international_number_words(n: u128) -> String {
+    if n == 0 {
+        return "Zero".to_string();
+    }
+    const SCALES: [&str; 5] = ["", "Thousand", "Million", "Billion", "Trillion"];
+    let mut rem = n;
+    let mut groups = Vec::new();
+    let mut scale_idx = 0;
+    while rem > 0 {
+        let chunk = (rem % 1000) as u64;
+        if chunk > 0 {
+            let chunk_words = words_below_1000(chunk);
+            if scale_idx < SCALES.len() && !SCALES[scale_idx].is_empty() {
+                groups.push(format!("{chunk_words} {}", SCALES[scale_idx]));
+            } else {
+                groups.push(chunk_words);
+            }
+        }
+        rem /= 1000;
+        scale_idx += 1;
+    }
+    groups.reverse();
+    groups.join(" ")
+}
+
+pub fn amount_in_words(amount: f64, currency: &str) -> String {
+    let safe = if amount.is_finite() { amount } else { 0.0 };
+    let total_minor = (safe * 100.0).round() as i128;
+    let neg = total_minor < 0;
+    let abs_minor = total_minor.unsigned_abs();
+    let major = abs_minor / 100;
+    let minor = (abs_minor % 100) as u64;
+
+    let code = currency.trim().to_uppercase();
+    let is_inr = matches!(code.as_str(), "" | "INR" | "RS" | "RS." | "₹");
+
+    let text = if is_inr {
+        let major_unit = if major == 1 { "Rupee" } else { "Rupees" };
+        let minor_unit = if minor == 1 { "Paisa" } else { "Paise" };
+        match (major, minor) {
+            (0, 0) => "Zero Rupees Only".to_string(),
+            (0, m) => format!("{} {minor_unit} Only", words_below_100(m)),
+            (maj, 0) => format!("{} {major_unit} Only", indian_number_words(maj)),
+            (maj, m) => format!(
+                "{} {major_unit} and {} {minor_unit} Only",
+                indian_number_words(maj),
+                words_below_100(m)
+            ),
+        }
+    } else {
+        let (major_sing, major_plur, minor_sing, minor_plur) = match code.as_str() {
+            "USD" => ("Dollar", "Dollars", "Cent", "Cents"),
+            "EUR" => ("Euro", "Euros", "Cent", "Cents"),
+            "GBP" => ("Pound", "Pounds", "Penny", "Pence"),
+            other => (other, other, "Cent", "Cents"),
+        };
+        let major_unit = if major == 1 { major_sing } else { major_plur };
+        let minor_unit = if minor == 1 { minor_sing } else { minor_plur };
+        match (major, minor) {
+            (0, 0) => format!("Zero {major_plur} Only"),
+            (0, m) => format!("{} {minor_unit} Only", words_below_100(m)),
+            (maj, 0) => format!("{} {major_unit} Only", international_number_words(maj)),
+            (maj, m) => format!(
+                "{} {major_unit} and {} {minor_unit} Only",
+                international_number_words(maj),
+                words_below_100(m)
+            ),
+        }
+    };
+
+    if neg {
+        format!("Minus {text}")
+    } else {
+        text
+    }
+}
+
 fn format_receipt_datetime(raw: Option<&str>) -> String {
     if let Some(s) = raw {
         let s = s.trim();
@@ -240,6 +378,10 @@ pub fn generate_purchase_receipt(
         receipt_pad("Total Cost", w - cost_w),
         receipt_pad_right(&format!("{:.2}", total_cost), cost_w)
     ));
+    let words = amount_in_words(total_cost, &cfg.currency);
+    for line in wrap_words(&format!("In words: {words}"), w) {
+        lines.push(line);
+    }
     if let Some(n) = notes.filter(|s| !s.is_empty()) {
         lines.push(receipt_pad(&format!("Note: {n}"), w));
     }
@@ -352,6 +494,10 @@ pub fn generate_receipt(
         receipt_pad("Total", w - amt_w),
         receipt_pad_right(&format!("{total:.2}"), amt_w)
     ));
+    let words = amount_in_words(total, &cfg.currency);
+    for line in wrap_words(&format!("In words: {words}"), w) {
+        lines.push(line);
+    }
 
     if let Some(t) = tendered {
         if t > total {
@@ -465,6 +611,114 @@ mod tests {
         assert!(txt.contains("5 pcs"));
         assert!(txt.contains("Cash Given"));
         assert!(txt.contains("Change"));
+        assert!(txt.contains("In words: Forty Five Rupees Only"));
+    }
+
+    #[test]
+    fn amount_in_words_formats_inr_and_other_currencies() {
+        assert_eq!(amount_in_words(0.0, "INR"), "Zero Rupees Only");
+        assert_eq!(amount_in_words(1.0, "INR"), "One Rupee Only");
+        assert_eq!(amount_in_words(1.01, "INR"), "One Rupee and One Paisa Only");
+        assert_eq!(amount_in_words(0.5, "INR"), "Fifty Paise Only");
+        assert_eq!(
+            amount_in_words(1250.5, "INR"),
+            "One Thousand Two Hundred Fifty Rupees and Fifty Paise Only"
+        );
+        assert_eq!(
+            amount_in_words(100_000.0, "INR"),
+            "One Lakh Rupees Only"
+        );
+        assert_eq!(
+            amount_in_words(12_345_678.9, "INR"),
+            "One Crore Twenty Three Lakh Forty Five Thousand Six Hundred Seventy Eight Rupees and Ninety Paise Only"
+        );
+        assert_eq!(
+            amount_in_words(1_000_000_000.0, "INR"),
+            "One Hundred Crore Rupees Only"
+        );
+        assert_eq!(amount_in_words(99.999, "INR"), "One Hundred Rupees Only");
+        assert_eq!(
+            amount_in_words(-45.5, "INR"),
+            "Minus Forty Five Rupees and Fifty Paise Only"
+        );
+        assert_eq!(amount_in_words(f64::NAN, "INR"), "Zero Rupees Only");
+        assert_eq!(
+            amount_in_words(1250.5, "USD"),
+            "One Thousand Two Hundred Fifty Dollars and Fifty Cents Only"
+        );
+        assert_eq!(
+            amount_in_words(1.0, "GBP"),
+            "One Pound Only"
+        );
+        assert_eq!(
+            amount_in_words(2.25, "AED"),
+            "Two AED and Twenty Five Cents Only"
+        );
+    }
+
+    #[test]
+    fn receipt_wraps_amount_in_words_within_width() {
+        let cfg = FastBillConfig {
+            shop_name: "Test Hardware".to_string(),
+            receipt_width: 32,
+            ..Default::default()
+        };
+        let items = vec![ReceiptItem {
+            name: "Item".to_string(),
+            unit: "piece".to_string(),
+            quantity: 1.0,
+            weight: None,
+            line_total: 123456.78,
+        }];
+        let txt = generate_receipt(
+            "INV-WORDS",
+            &cfg,
+            &items,
+            123456.78,
+            0.0,
+            123456.78,
+            "cash",
+            0.0,
+            Some("2026-12-20 12:00"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+        let normalized = txt.lines().collect::<Vec<_>>().join(" ");
+        assert!(normalized.contains("In words:"));
+        assert!(normalized.contains("Lakh"));
+        assert!(normalized.contains("Rupees and Seventy Eight Paise Only"));
+        for line in txt.lines() {
+            assert!(
+                line.chars().count() <= 32,
+                "line exceeded 32 chars ({}): {line}",
+                line.chars().count()
+            );
+        }
+
+        let p_txt = generate_purchase_receipt(
+            "PUR-WORDS",
+            None,
+            None,
+            123456.78,
+            None,
+            Some("2026-12-20 12:00"),
+            &items,
+            &cfg,
+        );
+        let p_normalized = p_txt.lines().collect::<Vec<_>>().join(" ");
+        assert!(p_normalized.contains("In words:"));
+        assert!(p_normalized.contains("Rupees and Seventy Eight Paise Only"));
+        for line in p_txt.lines() {
+            assert!(
+                line.chars().count() <= 32,
+                "purchase line exceeded 32 chars ({}): {line}",
+                line.chars().count()
+            );
+        }
     }
 
     #[test]

@@ -313,6 +313,7 @@ body {
           <div class="tot-row discount-row" id="discount-row" style="display:none"><span>Discount</span><span class="tnum" id="discount-amt">-₹0.00</span></div>
           <div class="tot-row" id="roundoff-row" style="display:none"><span>Round Off</span><span class="tnum" id="roundoff-amt">₹0.00</span></div>
           <div class="tot-row grand"><span>Total</span><span class="tnum" id="grand-total">₹0.00</span></div>
+          <div class="amt-words" id="amount-in-words" style="display:none"></div>
         </div>
         <div class="paid-due">
           <div class="pd-row"><span>Paid</span><span class="tnum" id="paid-amt">₹0.00</span></div>
@@ -854,6 +855,7 @@ body {
 .totals { display: flex; flex-direction: column; gap: 4px; margin-bottom: var(--space-2); }
 .tot-row { display: flex; justify-content: space-between; font-size: 0.875rem; color: var(--color-secondary); }
 .tot-row.grand { font-size: 1.2rem; font-weight: 700; color: var(--color-fg); border-top: 1px solid var(--color-border); padding-top: var(--space-2); margin-top: 4px; }
+.amt-words { font-size: 0.72rem; line-height: 1.3; color: var(--color-muted-fg); font-style: italic; text-align: right; margin-top: 2px; }
 .discount-row span:last-child { color: var(--color-destructive); font-weight: 600; }
 .paid-due { display: flex; flex-direction: column; gap: 3px; border-top: 1px solid var(--color-border); padding-top: var(--space-2); }
 .pd-row { display: flex; justify-content: space-between; font-size: 0.8rem; color: var(--color-muted-fg); font-weight: 600; }
